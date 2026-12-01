@@ -1,0 +1,14 @@
+name = "korridor-ipa-signer-web"
+compatibility_date = "2024-12-01"
+
+[build]
+command = "echo 'Static site - no build needed'"
+# Cloudflare Pages serves static files directly
+
+[build.upload]
+dir = "."
+
+# Custom domain (optional)
+# routes = [
+#   { pattern = "signer.yourdomain.com/*", zone_name = "yourdomain.com" }
+# ]

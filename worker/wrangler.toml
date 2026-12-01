@@ -1,0 +1,21 @@
+name = "korridor-ipa-signer-api"
+main = "index.js"
+compatibility_date = "2024-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Environment variables (set via wrangler secret put or dashboard)
+vars = {
+  GITHUB_REPO = "XiaolanLin808/KORRIDOR-iOS"
+}
+
+# R2 Bucket binding
+[[r2_buckets]]
+binding = "R2_BUCKET"
+bucket_name = "korridor-private"
+
+# Required secrets (set via: wrangler secret put SECRET_NAME)
+# GITHUB_TOKEN = "ghp_xxx"
+# R2_ACCOUNT_ID = "your-account-id"
+# R2_ACCESS_KEY_ID = "your-access-key"
+# R2_SECRET_ACCESS_KEY = "your-secret-key"
+# GITHUB_TOKEN = "ghp_xxx"
