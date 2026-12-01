@@ -45,7 +45,7 @@ concurrency:
 jobs:
   custom-sign:
     name: Custom Sign IPA
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 60
     env:
       BUNDLE_ID: ${{ inputs.bundle_id }}
