@@ -54,6 +54,7 @@ async function handleR2(request, env, path, corsHeaders) {
   const url = new URL(request.url);
   const action = path.replace('/api/r2/', '');
   const bucket = env.R2_BUCKET;
+  const bucketName = env.R2_BUCKET_NAME || 'korridor-private';
 
   if (!bucket) {
     return jsonResponse({ error: 'R2 bucket not configured' }, { status: 500, headers: corsHeaders });
@@ -69,7 +70,7 @@ async function handleR2(request, env, path, corsHeaders) {
       return jsonResponse({ error: 'key parameter required' }, { status: 400, headers: corsHeaders });
     }
 
-    const signedUrl = await createPresignedUrl(bucket, key, actionType, expires, env);
+    const signedUrl = await createPresignedUrl(bucketName, key, actionType, expires, env);
     return jsonResponse({ url: signedUrl, key, action: actionType, expires }, corsHeaders);
   }
 
@@ -187,7 +188,7 @@ async function handleGitHub(request, env, path, corsHeaders) {
 }
 
 // R2 Presigned URL Generation (AWS SigV4)
-async function createPresignedUrl(bucket, key, action, expires, env) {
+async function createPresignedUrl(bucketName, key, action, expires, env) {
   const accountId = env.R2_ACCOUNT_ID || 'ACCOUNT_ID_NOT_SET';
   const accessKeyId = env.R2_ACCESS_KEY_ID || 'ACCESS_KEY_NOT_SET';
   const secretAccessKey = env.R2_SECRET_ACCESS_KEY || 'SECRET_KEY_NOT_SET';
@@ -201,7 +202,7 @@ async function createPresignedUrl(bucket, key, action, expires, env) {
   const shortDate = dateStamp.slice(0, 8);
 
   const method = action === 'get' ? 'GET' : 'PUT';
-  const canonicalUri = `/${bucket.name}/${encodeURIComponent(key)}`;
+  const canonicalUri = `/${bucketName}/${encodeURIComponent(key)}`;
   const canonicalQueryString = `X-Amz-Algorithm=${algorithm}&X-Amz-Credential=${encodeURIComponent(`${accessKeyId}/${shortDate}/${region}/${service}/aws4_request`)}&X-Amz-Date=${dateStamp}&X-Amz-Expires=${expires}&X-Amz-SignedHeaders=host`;
   const canonicalHeaders = `host:${accountId}.r2.cloudflarestorage.com\n`;
   const signedHeaders = 'host';
