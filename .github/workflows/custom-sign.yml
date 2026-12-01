@@ -24,6 +24,10 @@ on:
         description: 'Build number'
         required: true
         type: string
+      cert_id:
+        description: 'Certificate ID from api.sideloading.net (e.g., 24 for Ecolab Inc epiddev)'
+        required: true
+        type: string
       upload_to_r2:
         description: 'Upload signed IPA to R2'
         required: false
@@ -48,6 +52,7 @@ jobs:
       VERSION: ${{ inputs.version }}
       BUILD_NUMBER: ${{ inputs.build_number }}
       UPLOAD_TO_R2: ${{ inputs.upload_to_r2 }}
+      SIDECERT_API: https://api.sideloading.net
 
     steps:
       - name: Check out repository
@@ -69,19 +74,35 @@ jobs:
       - name: Install insert_dylib and optool
         run: |
           brew install insert_dylib optool 2>/dev/null || true
-          # Fallback: compile insert_dylib from source if brew fails
           if ! command -v insert_dylib &> /dev/null; then
             git clone https://github.com/Tyilo/insert_dylib /tmp/insert_dylib
             cd /tmp/insert_dylib && xcodebuild -project insert_dylib.xcodeproj -target insert_dylib -configuration Release
             cp /tmp/insert_dylib/build/Release/insert_dylib /usr/local/bin/
           fi
 
+      - name: Download certificate from api.sideloading.net
+        env:
+          CERT_ID: ${{ inputs.cert_id }}
+        run: |
+          echo "Downloading certificate ID: $CERT_ID"
+          
+          # Download P12
+          curl -L -o /tmp/cert.p12 "${SIDECERT_API}/api/certificates/download/${CERT_ID}/cert.p12"
+          echo "P12 downloaded: $(du -h /tmp/cert.p12 | cut -f1)"
+          
+          # Download mobileprovision
+          curl -L -o /tmp/profile.mobileprovision "${SIDECERT_API}/api/certificates/download/${CERT_ID}/cert.mobileprovision"
+          echo "Profile downloaded: $(du -h /tmp/profile.mobileprovision | cut -f1)"
+          
+          # Download password
+          P12_PASSWORD=$(curl -s "${SIDECERT_API}/api/certificates/download/${CERT_ID}/password")
+          echo "P12_PASSWORD=$P12_PASSWORD" >> $GITHUB_ENV
+          echo "Password retrieved (length: ${#P12_PASSWORD})"
+
       - name: Decode and run custom signing script
         env:
           SIGNING_SCRIPT: ${{ inputs.signing_script_b64 }}
-          IOS_P12_BASE64: ${{ secrets.IOS_P12_BASE64 }}
-          IOS_P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
-          IOS_PROFILE_BASE64: ${{ secrets.IOS_PROFILE_BASE64 }}
+          IOS_P12_PASSWORD: ${{ env.P12_PASSWORD }}
         run: |
           echo "$SIGNING_SCRIPT" | base64 -d > /tmp/sign.sh
           chmod +x /tmp/sign.sh
@@ -129,6 +150,7 @@ jobs:
           echo "## Custom Sign Complete" >> $GITHUB_STEP_SUMMARY
           echo "**Bundle ID:** ${{ inputs.bundle_id }}" >> $GITHUB_STEP_SUMMARY
           echo "**Version:** ${{ inputs.version }} (${{ inputs.build_number }})" >> $GITHUB_STEP_SUMMARY
+          echo "**Cert ID:** ${{ inputs.cert_id }}" >> $GITHUB_STEP_SUMMARY
           echo "**Output:** ${{ env.OUTPUT_PATH }}" >> $GITHUB_STEP_SUMMARY
           if [ "${{ env.UPLOAD_TO_R2 }}" = "true" ]; then
             echo "**Install Link:** ${{ steps.r2_upload.outputs.install_link }}" >> $GITHUB_STEP_SUMMARY
