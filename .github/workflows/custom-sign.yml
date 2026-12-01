@@ -1,0 +1,132 @@
+name: Custom Sign IPA
+
+# Triggered by web UI with a custom signing script
+on:
+  workflow_dispatch:
+    inputs:
+      signing_script_b64:
+        description: 'Base64-encoded custom signing script'
+        required: true
+        type: string
+      ipa_url:
+        description: 'URL to download unsigned IPA (from R2 or artifact)'
+        required: true
+        type: string
+      bundle_id:
+        description: 'Bundle ID for the signed IPA'
+        required: true
+        type: string
+      version:
+        description: 'Version string'
+        required: true
+        type: string
+      build_number:
+        description: 'Build number'
+        required: true
+        type: string
+      upload_to_r2:
+        description: 'Upload signed IPA to R2'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: custom-sign-${{ github.ref }}-${{ github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  custom-sign:
+    name: Custom Sign IPA
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      BUNDLE_ID: ${{ inputs.bundle_id }}
+      VERSION: ${{ inputs.version }}
+      BUILD_NUMBER: ${{ inputs.build_number }}
+      UPLOAD_TO_R2: ${{ inputs.upload_to_r2 }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download unsigned IPA
+        run: |
+          curl -L -o unsigned.ipa "${{ inputs.ipa_url }}"
+          echo "Downloaded $(du -h unsigned.ipa | cut -f1)"
+
+      - name: Extract IPA
+        run: |
+          mkdir -p Payload
+          unzip -q unsigned.ipa -d Payload
+          APP_PATH=$(find Payload -name "*.app" -maxdepth 2 | head -1)
+          echo "APP_PATH=$APP_PATH" >> $GITHUB_ENV
+          echo "Found app at: $APP_PATH"
+
+      - name: Install insert_dylib and optool
+        run: |
+          brew install insert_dylib optool 2>/dev/null || true
+          # Fallback: compile insert_dylib from source if brew fails
+          if ! command -v insert_dylib &> /dev/null; then
+            git clone https://github.com/Tyilo/insert_dylib /tmp/insert_dylib
+            cd /tmp/insert_dylib && xcodebuild -project insert_dylib.xcodeproj -target insert_dylib -configuration Release
+            cp /tmp/insert_dylib/build/Release/insert_dylib /usr/local/bin/
+          fi
+
+      - name: Decode and run custom signing script
+        env:
+          SIGNING_SCRIPT: ${{ inputs.signing_script_b64 }}
+        run: |
+          echo "$SIGNING_SCRIPT" | base64 -d > /tmp/sign.sh
+          chmod +x /tmp/sign.sh
+          cat /tmp/sign.sh
+          echo "--- Running signing script ---"
+          /tmp/sign.sh
+
+      - name: Repackage IPA
+        run: |
+          OUTPUT_NAME="${BUNDLE_ID}_${VERSION}_${BUILD_NUMBER}_signed.ipa"
+          zip -qr "$OUTPUT_NAME" Payload
+          echo "OUTPUT_PATH=$OUTPUT_NAME" >> $GITHUB_ENV
+          echo "Created $(du -h $OUTPUT_NAME | cut -f1)"
+
+      - name: Verify signature
+        run: |
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          echo "Signature verification passed"
+
+      - name: Upload to R2
+        if: env.UPLOAD_TO_R2 == 'true'
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          CIRCLE_BUILD_NUM: gh${{ github.run_number }}
+          SHORT_LINK_BASE: https://korridor.xiaolanlin808.workers.dev
+        run: |
+          bash scripts/ci/upload-ota-r2.sh
+          echo "Install link: $(cat artifacts/install-link.txt)"
+          echo "install_link=$(cat artifacts/install-link.txt)" >> $GITHUB_OUTPUT
+        id: r2_upload
+
+      - name: Upload signed IPA as artifact (fallback)
+        if: env.UPLOAD_TO_R2 != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-ipa
+          path: ${{ env.OUTPUT_PATH }}
+          retention-days: 7
+
+      - name: Summary
+        run: |
+          echo "## Custom Sign Complete" >> $GITHUB_STEP_SUMMARY
+          echo "**Bundle ID:** ${{ inputs.bundle_id }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Version:** ${{ inputs.version }} (${{ inputs.build_number }})" >> $GITHUB_STEP_SUMMARY
+          echo "**Output:** ${{ env.OUTPUT_PATH }}" >> $GITHUB_STEP_SUMMARY
+          if [ "${{ env.UPLOAD_TO_R2 }}" = "true" ]; then
+            echo "**Install Link:** ${{ steps.r2_upload.outputs.install_link }}" >> $GITHUB_STEP_SUMMARY
+          fi

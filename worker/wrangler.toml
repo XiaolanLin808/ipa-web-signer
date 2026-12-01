@@ -5,7 +5,7 @@ compatibility_flags = ["nodejs_compat"]
 
 # Environment variables (set via wrangler secret put or dashboard)
 vars = {
-  GITHUB_REPO = "XiaolanLin808/KORRIDOR-iOS"
+  GITHUB_REPO = "XiaolanLin808/ipa-web-signer"
 }
 
 # R2 Bucket binding
