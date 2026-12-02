@@ -73,6 +73,10 @@ security import /tmp/cert.pem -k "$KEYCHAIN" \
 security import /tmp/key.pem -k "$KEYCHAIN" \
   -T /usr/bin/codesign -T /usr/bin/security -A
 
+# Without this, codesign cannot use the imported key in a CI keychain and fails
+# with "The specified item could not be found in the keychain".
+security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "" "$KEYCHAIN" >/dev/null 2>&1 || true
+
 echo "--- Identities in $KEYCHAIN ---"
 security find-identity -v "$KEYCHAIN"
 
