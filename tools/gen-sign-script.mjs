@@ -18,12 +18,12 @@ import { dirname, resolve } from 'node:path';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
-const INDEX = resolve(ROOT, 'index.html');
+const INDEX = resolve(ROOT, 'public', 'index.html');
 
 function loadGenerator() {
   const html = readFileSync(INDEX, 'utf8');
   const start = html.indexOf('function generateSigningScript');
-  if (start === -1) throw new Error('generateSigningScript not found in index.html');
+  if (start === -1) throw new Error('generateSigningScript not found in public/index.html');
   const endMarker = '\n}\n</script>';
   const end = html.indexOf(endMarker, start);
   if (end === -1) throw new Error('could not find end of generateSigningScript in index.html');

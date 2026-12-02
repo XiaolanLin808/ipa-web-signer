@@ -1,8 +1,0 @@
-worker
-tools
-.github
-.wrangler
-sign.sh
-sign.b64
-wrangler.toml
-*.mjs
