@@ -21,7 +21,6 @@ for name in R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET; do
   fi
 done
 
-BUNDLE_ID="${BUNDLE_ID:-unknown.bundle}"
 VERSION="${VERSION:-0.0.0}"
 BUILD_NUMBER="${BUILD_NUMBER:-0}"
 PRESIGN_EXPIRES="${PRESIGN_EXPIRES:-604800}" # 7 days
@@ -44,10 +43,12 @@ ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
 # Signed builds live under signed/<version>-<build>/ so they never collide
 # with the unsigned uploads under builds/<version>-<build>-<hash>/.
 OBJECT_PREFIX="signed/${VERSION}-${BUILD_NUMBER}"
-IPA_OBJECT="${OBJECT_PREFIX}/${BUNDLE_ID}.ipa"
 
 # --- read bundle metadata straight out of the signed IPA --------------------
-python3 - "$INPUT_IPA" <<'PY'
+# The bundle id is taken from the signed Info.plist, not from the requested
+# one: the provisioning profile decides the final bundle id, and the object
+# name has to match what was actually signed.
+META=$(python3 - "$INPUT_IPA" <<'PY'
 import plistlib
 import sys
 import zipfile
@@ -64,6 +65,16 @@ with zipfile.ZipFile(ipa) as archive:
     print("version=" + str(info.get("CFBundleShortVersionString", "")))
     print("build=" + str(info.get("CFBundleVersion", "")))
 PY
+)
+
+BUNDLE_ID="$(printf '%s\n' "$META" | sed -n 's/^bundle_id=//p')"
+echo "Signed bundle id: ${BUNDLE_ID}"
+if [[ -z "$BUNDLE_ID" ]]; then
+  echo "Could not read CFBundleIdentifier from the signed IPA." >&2
+  exit 1
+fi
+
+IPA_OBJECT="${OBJECT_PREFIX}/${BUNDLE_ID}.ipa"
 
 # --- upload the IPA ---------------------------------------------------------
 aws s3 cp "$INPUT_IPA" "s3://${R2_BUCKET}/${IPA_OBJECT}" \
@@ -71,11 +82,27 @@ aws s3 cp "$INPUT_IPA" "s3://${R2_BUCKET}/${IPA_OBJECT}" \
   --content-type application/octet-stream \
   --cache-control 'public,max-age=31536000,immutable'
 
-# --- presigned links (the bucket is private) --------------------------------
-IPA_URL=$(aws s3 presign "s3://${R2_BUCKET}/${IPA_OBJECT}" \
-  --endpoint-url "$ENDPOINT" --expires-in "$PRESIGN_EXPIRES")
+# --- object URLs ------------------------------------------------------------
+# R2_PUBLIC_BASE_URL points at the signer worker's R2 proxy. When it is set we
+# use it for the published links so they never expire (presigned URLs are only
+# valid for PRESIGN_EXPIRES seconds).
+object_url() {
+  local key="$1"
+  if [[ -n "${R2_PUBLIC_BASE_URL:-}" ]]; then
+    printf '%s/api/r2/object?key=%s' "${R2_PUBLIC_BASE_URL%/}" \
+      "$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$key")"
+  else
+    aws s3 presign "s3://${R2_BUCKET}/${key}" \
+      --endpoint-url "$ENDPOINT" --expires-in "$PRESIGN_EXPIRES"
+  fi
+}
 
+IPA_URL=$(object_url "$IPA_OBJECT")
 MANIFEST_OBJECT="${OBJECT_PREFIX}/manifest.plist"
+MANIFEST_URL=$(object_url "$MANIFEST_OBJECT")
+PAGE_OBJECT="${OBJECT_PREFIX}/index.html"
+PAGE_URL=$(object_url "$PAGE_OBJECT")
+
 python3 - "$INPUT_IPA" "$IPA_URL" <<'PY'
 import plistlib
 import sys
@@ -108,9 +135,6 @@ aws s3 cp artifacts/manifest.plist "s3://${R2_BUCKET}/${MANIFEST_OBJECT}" \
   --endpoint-url "$ENDPOINT" --no-progress --content-type application/xml \
   --cache-control 'no-cache,max-age=0,must-revalidate'
 
-MANIFEST_URL=$(aws s3 presign "s3://${R2_BUCKET}/${MANIFEST_OBJECT}" \
-  --endpoint-url "$ENDPOINT" --expires-in "$PRESIGN_EXPIRES")
-
 python3 - "$MANIFEST_URL" <<'PY'
 import html
 import sys
@@ -126,7 +150,7 @@ page = f'''<!doctype html>
 Path("artifacts/index.html").write_text(page, encoding="utf-8")
 PY
 
-aws s3 cp artifacts/index.html "s3://${R2_BUCKET}/${OBJECT_PREFIX}/index.html" \
+aws s3 cp artifacts/index.html "s3://${R2_BUCKET}/${PAGE_OBJECT}" \
   --endpoint-url "$ENDPOINT" --no-progress --content-type text/html \
   --cache-control 'no-cache,max-age=0,must-revalidate'
 
@@ -135,11 +159,6 @@ INSTALL_LINK="itms-services://?action=download-manifest&url=${MANIFEST_URL}"
 printf '%s\n' "$INSTALL_LINK" > artifacts/install-link.txt
 printf '%s\n' "$IPA_URL" > artifacts/ipa-url.txt
 printf '%s\n' "$IPA_OBJECT" > artifacts/ipa-object-name
-
-# Also publish a small install page that links to the manifest, and record its URL.
-PAGE_URL=$(aws s3 presign "s3://${R2_BUCKET}/${OBJECT_PREFIX}/index.html" \
-  --endpoint-url "$ENDPOINT" --expires-in "$PRESIGN_EXPIRES")
-printf '%s\n' "$PAGE_URL" > artifacts/install-page-url.txt
 
 echo "Uploaded signed IPA to s3://${R2_BUCKET}/${IPA_OBJECT}"
 echo "Install link: ${INSTALL_LINK}"

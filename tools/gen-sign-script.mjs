@@ -75,8 +75,13 @@ const script = generateSigningScript({
 if (args.check) {
   const problems = [];
   if (/unziq/.test(script)) problems.push("script contains the typo 'unziq' (expected 'unzip')");
-  if (!/unzip -q unsigned\.ipa -d Payload/.test(script)) {
-    problems.push("script does not extract the IPA with 'unzip -q unsigned.ipa -d Payload'");
+  if (!/unzip -q unsigned\.ipa -d \./.test(script)) {
+    problems.push("script does not extract the IPA with 'unzip -q unsigned.ipa -d .'");
+  }
+  // Extracting into a "Payload" subdirectory would produce Payload/Payload/,
+  // which iOS refuses to install.
+  if (/unzip -q unsigned\.ipa -d Payload/.test(script)) {
+    problems.push("script extracts into a Payload subdirectory (would create Payload/Payload/)");
   }
   if (!/PROFILE_BUNDLE_ID/.test(script)) {
     problems.push("script does not derive the bundle id from the provisioning profile");

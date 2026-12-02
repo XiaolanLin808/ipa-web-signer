@@ -46,11 +46,18 @@ WEAK_INJECT=${weakInject ? 'true' : 'false'}
 # Files already downloaded by workflow to /tmp/
 # cert.p12, profile.mobileprovision, and password from env
 
-# Extract IPA (idempotent: the workflow may have extracted it already)
+# Extract IPA (idempotent: the workflow may have extracted it already).
+# Extract into the CURRENT directory: the IPA already contains a top-level
+# Payload/ folder, so unzipping into a new "Payload" dir would give
+# Payload/Payload/<App>.app, which iOS refuses to install.
 if [ ! -d "Payload" ]; then
-  unzip -q unsigned.ipa -d Payload
+  unzip -q unsigned.ipa -d .
 fi
-APP_PATH=$(find Payload -name "*.app" -maxdepth 2 | head -1)
+APP_PATH=$(find Payload -maxdepth 1 -name "*.app" | head -1)
+if [ -z "$APP_PATH" ]; then
+  echo "No .app bundle found inside the IPA" >&2
+  exit 1
+fi
 BINARY=$(basename "$APP_PATH" .app)
 
 # Install certificate (already downloaded to /tmp/cert.p12 by workflow).
@@ -94,10 +101,23 @@ cp /tmp/profile.mobileprovision "$APP_PATH/embedded.mobileprovision"
 # Inject dylibs (if any were selected)
 ${dylibCmds}
 
-# Sign the app
+# Sign nested code FIRST, then the app bundle.
+# iOS rejects an install when a nested framework/dylib still carries the
+# previous certificate (e.g. UnityFramework signed by another team), so every
+# nested binary has to be re-signed with the same identity. Sign from the
+# deepest component outwards so each container seals its already-signed
+# children.
 SIGN_IDENTITY=$(cat /tmp/cert-identity-hash 2>/dev/null || echo "$TEAM_ID")
 echo "Signing with identity: $SIGN_IDENTITY"
 
+echo "--- Re-signing nested code ---"
+NESTED=$(find "$APP_PATH" \\( -name "*.framework" -o -name "*.dylib" \\) -print 2>/dev/null | sort -r)
+for item in $NESTED; do
+  echo "Signing nested: $item"
+  codesign --force --sign "$SIGN_IDENTITY" --timestamp=none "$item"
+done
+
+# Sign the app
 # The signature's entitlements must match the embedded provisioning profile,
 # so reuse the profile's entitlements (codesign cannot read /dev/null here).
 plutil -extract Entitlements xml1 -o /tmp/entitlements.plist /tmp/profile.plist

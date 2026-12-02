@@ -206,8 +206,12 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf Payload
-          unzip -q unsigned.ipa -d Payload
-          APP_PATH=$(find Payload -name "*.app" -maxdepth 2 | head -1)
+          # Extract into the CURRENT directory, not into a new "Payload" folder.
+          # The IPA already contains a top-level Payload/ directory, so
+          # "unzip -d Payload" would produce Payload/Payload/<App>.app, which
+          # iOS refuses to install.
+          unzip -q unsigned.ipa -d .
+          APP_PATH=$(find Payload -maxdepth 1 -name "*.app" | head -1)
           if [ -z "$APP_PATH" ]; then
             echo "::error::No .app bundle found inside the IPA"
             exit 1
@@ -246,7 +250,36 @@ jobs:
           set -euo pipefail
           OUTPUT_NAME="${BUNDLE_ID}_${VERSION}_${BUILD_NUMBER}_signed.ipa"
           rm -f "$OUTPUT_NAME"
-          zip -qr "$OUTPUT_NAME" Payload
+          # "zip ... Payload" stores entries as Payload/<App>.app/..., which is
+          # the layout iOS expects.
+          zip -qry "$OUTPUT_NAME" Payload
+
+          # Sanity-check the archive layout: exactly one top-level Payload/
+          # directory with the .app bundle directly inside it.
+          python3 - "$OUTPUT_NAME" <<'PY'
+          import sys
+          import zipfile
+
+          with zipfile.ZipFile(sys.argv[1]) as archive:
+              names = archive.namelist()
+              tops = {n.split("/")[0] for n in names}
+              apps = {n.split("/")[1] for n in names
+                      if n.startswith("Payload/") and len(n.split("/")) > 1
+                      and n.split("/")[1].endswith(".app")}
+              nested = [n for n in names if n.startswith("Payload/Payload/")]
+
+          if tops != {"Payload"}:
+              print(f"::error::Unexpected top-level entries in the IPA: {sorted(tops)}")
+              raise SystemExit(1)
+          if len(apps) != 1:
+              print(f"::error::Expected exactly one .app bundle at Payload/, found {sorted(apps)}")
+              raise SystemExit(1)
+          if nested:
+              print(f"::error::IPA has a doubled Payload/Payload path: {nested[:3]}")
+              raise SystemExit(1)
+          print(f"Archive layout OK: Payload/{apps.pop()}/")
+          PY
+
           echo "OUTPUT_PATH=$OUTPUT_NAME" >> $GITHUB_ENV
           echo "Created $(du -h "$OUTPUT_NAME" | cut -f1)"
 
@@ -258,6 +291,28 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$APP_PATH"
           echo "Signature verification passed"
 
+          # Every nested binary must be signed with the SAME certificate as the
+          # app bundle. iOS refuses to install when a nested framework still
+          # carries the previous team's certificate.
+          APP_INFO=$(codesign -dvvv "$APP_PATH" 2>&1 || true)
+          APP_CN=$(printf '%s\n' "$APP_INFO" | sed -n 's/^Authority=//p' | sed -n '1p')
+          echo "App signing authority: ${APP_CN:-unknown}"
+          if [ -z "$APP_CN" ]; then
+            echo "::error::Could not read the app bundle's signing authority"
+            exit 1
+          fi
+          while IFS= read -r item; do
+            [ -z "$item" ] && continue
+            ITEM_INFO=$(codesign -dvvv "$item" 2>&1 || true)
+            ITEM_CN=$(printf '%s\n' "$ITEM_INFO" | sed -n 's/^Authority=//p' | sed -n '1p')
+            echo "  nested $item -> ${ITEM_CN:-unknown}"
+            if [ "$ITEM_CN" != "$APP_CN" ]; then
+              echo "::error::Nested code '$item' is signed with '$ITEM_CN' but the app uses '$APP_CN'"
+              exit 1
+            fi
+          done < <(find "$APP_PATH" \( -name "*.framework" -o -name "*.dylib" \) -print)
+          echo "All nested code uses the same certificate as the app bundle"
+
       - name: Upload to R2
         if: env.CERT_CHECK_ONLY != 'true' && env.UPLOAD_TO_R2 == 'true'
         env:
@@ -265,6 +320,9 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          # The worker's R2 proxy serves the published objects over a stable URL
+          # that never expires (presigned URLs are only valid for a week).
+          R2_PUBLIC_BASE_URL: https://korridor-ipa-signer-api.xiaolanlin808.workers.dev
         run: |
           set -euo pipefail
           bash scripts/upload-to-r2.sh "$OUTPUT_PATH"
