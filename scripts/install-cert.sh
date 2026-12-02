@@ -29,6 +29,8 @@ security create-keychain -p "" "$KEYCHAIN"
 security default-keychain -s "$KEYCHAIN"
 security unlock-keychain -p "" "$KEYCHAIN"
 security set-keychain-settings -lut 21600 "$KEYCHAIN"
+# codesign only searches the keychain search list, so put ours in it explicitly.
+security list-keychains -d user -s "$KEYCHAIN"
 
 # --- pick an OpenSSL that can read the p12 ----------------------------------
 OSSL=""
@@ -73,3 +75,12 @@ security import /tmp/key.pem -k "$KEYCHAIN" \
 
 echo "--- Identities in $KEYCHAIN ---"
 security find-identity -v "$KEYCHAIN"
+
+# Record the identity SHA-1 so codesign can address it unambiguously.
+IDENTITY=$(security find-identity -v "$KEYCHAIN" | grep -Eo '[0-9A-F]{40}' | head -1 || true)
+if [ -z "$IDENTITY" ]; then
+  echo "No usable signing identity was imported." >&2
+  exit 1
+fi
+printf '%s\n' "$IDENTITY" > /tmp/cert-identity-hash
+echo "Signing identity: $IDENTITY"

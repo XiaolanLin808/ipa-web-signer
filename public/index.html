@@ -85,7 +85,9 @@ echo "App Name: $APP_NAME"
 cp /tmp/profile.mobileprovision "$APP_PATH/embedded.mobileprovision"
 
 # Sign the app
-codesign --force --sign "$TEAM_ID" --entitlements /dev/null --timestamp=none "$APP_PATH"
+SIGN_IDENTITY=$(cat /tmp/cert-identity-hash 2>/dev/null || echo "$TEAM_ID")
+echo "Signing with identity: $SIGN_IDENTITY"
+codesign --force --sign "$SIGN_IDENTITY" --entitlements /dev/null --timestamp=none "$APP_PATH"
 
 # Verify signature
 codesign --verify --deep --strict --verbose=2 "$APP_PATH"
