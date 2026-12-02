@@ -110,31 +110,15 @@ html.embedded main{padding-top:0}
 </head>
 <body>
 <main>
-<header>
-  <div>
-    <h1>KORRIDOR IPA Signer</h1>
-    <div class="version">v1.0</div>
-  </div>
-  <div class="lang" id="langPicker">
-    <button class="lang-btn" id="langBtn" aria-haspopup="true" aria-expanded="false" aria-label="Language">
-      <span class="flag" id="langFlag" aria-hidden="true">&#127487;</span><span aria-hidden="true">&#9662;</span>
-    </button>
-    <div class="lang-menu" id="langMenu" role="menu" hidden>
-      <button role="menuitemradio" data-lang="en" aria-checked="true"><span class="flag" aria-hidden="true">&#127487;</span> English</button>
-      <button role="menuitemradio" data-lang="zh" aria-checked="false"><span class="flag" aria-hidden="true">&#127474;</span> &#20013;&#25991;</button>
-    </div>
-  </div>
-</header>
-
 <section>
-  <h2>Unsigned IPA</h2>
+  <h2 data-i18n="signer.unsignedIpa">Unsigned IPA</h2>
   <div class="card">
     <div class="file-row">
       <div class="file-info">
         <span class="file-name" id="ipaFileName">No IPA selected</span>
         <span class="file-meta" id="ipaFileMeta">Choose an .ipa file to sign</span>
       </div>
-      <button class="btn btn-primary" id="uploadIpaBtn">Choose IPA</button>
+      <button class="btn btn-primary" id="uploadIpaBtn" data-i18n="signer.chooseIpa">Choose IPA</button>
     </div>
     <input type="file" id="ipaFileInput" accept=".ipa,application/octet-stream" class="hidden">
     <div class="progress hidden" id="uploadProgress">
@@ -147,92 +131,110 @@ html.embedded main{padding-top:0}
     </div>
     <div class="notice">
       <span class="notice-ico" aria-hidden="true">&#9888;</span>
-      <span id="uploadNoticeText">Keep this page open while the IPA uploads. You can switch to another tab, but do not close the page or the browser - the upload stops and the partly uploaded file is deleted.</span>
+      <span id="uploadNoticeText" data-i18n="signer.uploadNotice">Keep this page open while the IPA uploads. You can switch to another tab, but do not close the page or the browser - the upload stops and the partly uploaded file is deleted.</span>
     </div>
     <details class="link-box" id="linkDetails">
-      <summary>Use a download link instead</summary>
-      <label>Direct download link</label>
-      <input type="url" id="ipaLinkInput" placeholder="https://example.com/app.ipa">
-      <div class="hint" id="linkHint">The signing server downloads the IPA from this link, so you can close this page as soon as the job starts. It is only used when no file was uploaded.</div>
+      <summary data-i18n="signer.useLink">Use a download link instead</summary>
+      <label data-i18n="signer.directLink">Direct download link</label>
+      <input type="url" id="ipaLinkInput" placeholder="https://example.com/app.ipa" data-i18n-placeholder="signer.phLink">
+      <div class="hint" id="linkHint" data-i18n="signer.linkHint">The signing server downloads the IPA from this link, so you can close this page as soon as the job starts. It is only used when no file was uploaded.</div>
     </details>
   </div>
 </section>
 
 <section>
-  <h2>Signing Config</h2>
+  <h2 data-i18n="signer.config">Signing Config</h2>
   <div class="card">
     <div class="grid">
       <div>
-        <label>Certificate ID</label>
-        <input type="text" id="certId" value="24" placeholder="24" disabled>
+        <label data-i18n="signer.bundleId">Bundle ID</label>
+        <input type="text" id="bundleId" placeholder="e.g., com.example.app" data-i18n-placeholder="signer.phBundle" disabled>
       </div>
       <div>
-        <label>Bundle ID</label>
-        <input type="text" id="bundleId" placeholder="e.g., com.example.app" disabled>
+        <label data-i18n="signer.displayName">Display Name</label>
+        <input type="text" id="displayName" placeholder="App name on home screen" data-i18n-placeholder="signer.phName" disabled>
       </div>
       <div>
-        <label>Display Name</label>
-        <input type="text" id="displayName" placeholder="App name on home screen" disabled>
-      </div>
-      <div>
-        <label>Version</label>
+        <label data-i18n="signer.version">Version</label>
         <input type="text" id="version" placeholder="1.0.0" disabled>
       </div>
       <div>
-        <label>Build Number</label>
+        <label data-i18n="signer.buildNumber">Build Number</label>
         <input type="text" id="build" placeholder="1" disabled>
       </div>
       <div>
-        <label>Your name</label>
-        <input type="text" id="requesterName" placeholder="Who is signing this build?" disabled>
+        <label data-i18n="signer.yourName">Your name</label>
+        <input type="text" id="requesterName" placeholder="Who is signing this build?" data-i18n-placeholder="signer.phWho" disabled>
       </div>
       <div style="grid-column:1/-1">
         <label style="display:flex;align-items:center;gap:8px;color:var(--fg)">
-          <input type="checkbox" id="requestGames" disabled> Show this build on the Games tab
+          <input type="checkbox" id="requestGames" disabled>
+          <span data-i18n="signer.gamesRequest">Show this build on the Games tab</span>
         </label>
       </div>
       <details style="grid-column:1/-1">
-        <summary>Advanced</summary>
+        <summary data-i18n="signer.advanced">Advanced</summary>
         <div class="grid">
           <div>
-            <label>Inject Method</label>
+            <label data-i18n="signer.injectMethod">Inject Method</label>
             <select id="injectMethod" disabled>
-              <option value="insert_dylib">insert_dylib (recommended)</option>
-              <option value="optool">optool</option>
-              <option value="manual">Manual only</option>
+              <option value="insert_dylib" data-i18n="signer.injectRecommended">insert_dylib (recommended)</option>
+              <option value="optool" data-i18n="signer.optool">optool</option>
+              <option value="manual" data-i18n="signer.manualOnly">Manual only</option>
             </select>
           </div>
           <div>
             <label style="display:flex;align-items:center;gap:8px">
-              <input type="checkbox" id="weakInject" disabled> Weak inject (insert_dylib --weak)
+              <input type="checkbox" id="weakInject" disabled>
+              <span data-i18n="signer.weakInject">Weak inject (insert_dylib --weak)</span>
             </label>
           </div>
+          <div style="grid-column:1/-1" id="dylibUploadField">
+            <label data-i18n="signer.uploadDylib">Upload a dylib</label>
+            <div class="file-row">
+              <div class="file-info">
+                <span class="file-name" id="dylibFileName">No dylib selected</span>
+                <span class="file-meta" id="dylibFileMeta">The dylib is uploaded to the bucket and injected into the app.</span>
+              </div>
+              <button class="btn btn-secondary" id="uploadDylibBtn" data-i18n="signer.chooseDylib">Choose dylib</button>
+            </div>
+            <input type="file" id="dylibFileInput" accept=".dylib,application/octet-stream" class="hidden">
+            <div class="progress hidden" id="dylibProgress">
+              <div class="progress-head">
+                <span id="dylibProgressLabel">Uploading</span>
+                <span class="pct" id="dylibProgressPercent">0%</span>
+              </div>
+              <div class="progress-track"><div class="progress-bar" id="dylibProgressBar"></div></div>
+              <div class="progress-foot" id="dylibProgressDetail"></div>
+            </div>
+            <div class="hint" data-i18n="signer.dylibHint">The dylib is uploaded to the bucket and injected into the app. It is removed again after the build is signed.</div>
+          </div>
           <div style="grid-column:1/-1" id="dylibField" class="hidden">
-            <label>Dylibs to inject</label>
+            <label data-i18n="signer.dylibsToInject">Dylibs to inject</label>
             <select id="dylibSelect" multiple disabled style="min-height:100px"></select>
           </div>
           <div style="grid-column:1/-1">
-            <label>Entitlements (JSON)</label>
+            <label data-i18n="signer.entitlements">Entitlements (JSON)</label>
             <textarea id="entitlements" placeholder='{"keychain-access-groups": ["YOUR_TEAM_ID.*"]}' disabled></textarea>
           </div>
           <div style="grid-column:1/-1">
-            <label>Signing script</label>
-            <div class="code-block" id="signingScript">Select certificate and IPA to generate signing script</div>
+            <label data-i18n="signer.signingScript">Signing script</label>
+            <div class="code-block" id="signingScript">Select an IPA to generate the signing script</div>
             <div style="margin-top:12px;display:flex;gap:8px">
-              <button class="btn btn-secondary" id="copyScriptBtn">Copy Script</button>
+              <button class="btn btn-secondary" id="copyScriptBtn" data-i18n="signer.copyScript">Copy Script</button>
             </div>
           </div>
         </div>
       </details>
     </div>
     <div style="margin-top:16px">
-      <button class="btn btn-primary" id="signBtn" disabled>Sign IPA</button>
+      <button class="btn btn-primary" id="signBtn" disabled data-i18n="signer.signIpa">Sign IPA</button>
     </div>
   </div>
 </section>
 
 <section id="jobsSection">
-  <h2>Signing Jobs</h2>
+  <h2 data-i18n="signer.jobs">Signing Jobs</h2>
   <div class="card">
     <div id="jobsList" class="code-block">Loading...</div>
   </div>
@@ -242,167 +244,142 @@ html.embedded main{padding-top:0}
 <div class="toast" id="toast" style="display:none"></div>
 
 <script>
-(function(){
-'use strict';
-var LANG_KEY='korridor.lang';
-var ZH={
-  "KORRIDOR IPA Signer": "KORRIDOR IPA 签名工具",
-  "Unsigned IPA": "未签名 IPA",
-  "No IPA selected": "未选择 IPA",
-  "Choose an .ipa file to sign": "选择要签名的 .ipa 文件",
-  "Choose IPA": "选择 IPA",
-  "Uploading": "上传中",
-  "Upload complete": "上传完成",
-  "Upload failed": "上传失败",
-  "Ready to sign": "可以开始签名",
-  "Signing Config": "签名配置",
-  "Certificate ID": "证书 ID",
-  "Bundle ID": "Bundle ID",
-  "Display Name": "显示名称",
-  "Version": "版本",
-  "Build Number": "构建号",
-  "Your name": "你的名字",
-  "Show this build on the Games tab": "将此版本显示在游戏标签页",
-  "Advanced": "高级选项",
-  "Inject Method": "注入方式",
-  "insert_dylib (recommended)": "insert_dylib（推荐）",
-  "optool": "optool",
-  "Manual only": "仅手动",
-  "Weak inject (insert_dylib --weak)": "弱注入（insert_dylib --weak）",
-  "Dylibs to inject": "要注入的 dylib",
-  "Entitlements (JSON)": "权限配置（JSON）",
-  "Signing script": "签名脚本",
-  "Select certificate and IPA to generate signing script": "选择证书和 IPA 以生成签名脚本",
-  "Copy Script": "复制脚本",
-  "Sign IPA": "签名 IPA",
-  "Signing Jobs": "签名任务",
-  "Loading...": "加载中…",
-  "No jobs found. Start a signing job to see it here.": "暂无任务。发起一个签名任务后将在此显示。",
-  "View Logs": "查看日志",
-  "Language": "语言",
-  "Select a certificate ID and IPA to generate signing script": "选择证书 ID 和 IPA 以生成签名脚本",
-  "Script copied": "脚本已复制",
-  "Failed to load data": "加载数据失败",
-  "Signing job started - request ": "签名任务已启动 - 请求号 ",
-  "Upload failed: ": "上传失败：",
-  "Keep this page open while the IPA uploads. You can switch to another tab, but do not close the page or the browser - the upload stops and the partly uploaded file is deleted.": "上传时请保持此页面打开。可以切换到其他标签页，但请勿关闭页面或浏览器，否则上传会中断，未上传完的文件会被删除。",
-  "Use a download link instead": "改用下载链接",
-  "Direct download link": "直接下载链接",
-  "The signing server downloads the IPA from this link, so you can close this page as soon as the job starts. It is only used when no file was uploaded.": "签名服务器会从这个链接下载 IPA，因此任务开始后即可关闭此页面。仅在没有上传文件时才会使用。",
-  "IPA will be downloaded by the signing server": "IPA 将由签名服务器下载",
-  "Keep this page open until the upload is finished.": "上传完成前请保持此页面打开。",
-  "<span class=\"badge signed\">✓ Completed</span>": "<span class=\"badge signed\">✓ 已完成</span>",
-  "<span class=\"badge revoked\">✗ Failed</span>": "<span class=\"badge revoked\">✗ 失败</span>"
-};
-var PH={
-  "e.g., com.example.app": "例如 com.example.app",
-  "App name on home screen": "主屏幕上的应用名称",
-  "Who is signing this build?": "谁在签名这个版本？",
-  "https://example.com/app.ipa": "例如 https://example.com/app.ipa"
-};
-var STATUS={queued:"排队中",in_progress:"进行中",waiting:"等待中",requested:"已请求",pending:"等待中",completed:"已完成"};
-var LANGS=[{code:'en',flag:'\u{1F1EC}\u{1F1E7}'},{code:'zh',flag:'\u{1F1E8}\u{1F1F3}'}];
-var EN={};for(var zk in ZH)EN[ZH[zk]]=zk;
-
-function detectLang(){
-  try{
-    var q=new URLSearchParams(location.search).get('lang');
-    if(q==='zh'||q==='en')return q;
-  }catch(e){}
-  try{
-    var s=localStorage.getItem(LANG_KEY);
-    if(s==='zh'||s==='en')return s;
-  }catch(e){}
-  var n=(navigator.languages&&navigator.languages[0])||navigator.language||'';
-  return /^zh/i.test(n)?'zh':'en';
-}
-var lang=detectLang();
-function t(s){return lang==='zh'&&ZH[s]?ZH[s]:s;}
-function statusLabel(s){return lang==='zh'&&STATUS[s]?STATUS[s]:s;}
-window.t=t;
-window.statusLabel=statusLabel;
-
-function translateTextNodes(){
-  var walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,null);
-  var nodes=[],n;
-  while(walker.nextNode())nodes.push(walker.currentNode);
-  for(var i=0;i<nodes.length;i++){
-    n=nodes[i];
-    if(!n.parentElement)continue;
-    if(/^(SCRIPT|STYLE|TEXTAREA|CODE)$/.test(n.parentElement.tagName))continue;
-    var src=n.nodeValue||'';
-    if(!n._en)n._en=(EN[src.trim()]||src);
-    var raw=n._en;
-    var trimmed=raw.trim();
-    if(!trimmed)continue;
-    var lead=raw.slice(0,raw.indexOf(trimmed));
-    var trail=raw.slice(raw.indexOf(trimmed)+trimmed.length);
-    var out=(lang==='zh'&&ZH[trimmed])?ZH[trimmed]:trimmed;
-    n.nodeValue=lead+out+trail;
+/* ------------------------------------------------------------- translations
+   The hub and the signer share one dictionary: the strings below are merged
+   into it, so every text on the page is available in both languages. */
+var SIGNER_I18N = {
+  en: {
+    'signer.unsignedIpa': 'Unsigned IPA',
+    'signer.noIpa': 'No IPA selected',
+    'signer.chooseHint': 'Choose an .ipa file to sign',
+    'signer.chooseIpa': 'Choose IPA',
+    'signer.uploading': 'Uploading',
+    'signer.uploadComplete': 'Upload complete',
+    'signer.uploadFailed': 'Upload failed',
+    'signer.readyToSign': 'Ready to sign',
+    'signer.config': 'Signing Config',
+    'signer.bundleId': 'Bundle ID',
+    'signer.displayName': 'Display Name',
+    'signer.version': 'Version',
+    'signer.buildNumber': 'Build Number',
+    'signer.yourName': 'Your name',
+    'signer.gamesRequest': 'Show this build on the Games tab',
+    'signer.advanced': 'Advanced',
+    'signer.injectMethod': 'Inject Method',
+    'signer.injectRecommended': 'insert_dylib (recommended)',
+    'signer.optool': 'optool',
+    'signer.manualOnly': 'Manual only',
+    'signer.weakInject': 'Weak inject (insert_dylib --weak)',
+    'signer.uploadDylib': 'Upload a dylib',
+    'signer.chooseDylib': 'Choose dylib',
+    'signer.noDylib': 'No dylib selected',
+    'signer.dylibUploaded': 'Dylib uploaded',
+    'signer.dylibUploadFailed': 'The dylib could not be uploaded',
+    'signer.dylibHint': 'The dylib is uploaded to the bucket and injected into the app. It is removed again after the build is signed.',
+    'signer.dylibsToInject': 'Dylibs to inject',
+    'signer.entitlements': 'Entitlements (JSON)',
+    'signer.signingScript': 'Signing script',
+    'signer.scriptHint': 'Select an IPA to generate the signing script',
+    'signer.copyScript': 'Copy Script',
+    'signer.signIpa': 'Sign IPA',
+    'signer.jobs': 'Signing Jobs',
+    'signer.loading': 'Loading...',
+    'signer.noJobs': 'No jobs found. Start a signing job to see it here.',
+    'signer.viewLogs': 'View Logs',
+    'signer.scriptCopied': 'Script copied',
+    'signer.loadFailed': 'Failed to load data',
+    'signer.jobStarted': 'Signing job started - request ',
+    'signer.uploadFailedPrefix': 'Upload failed: ',
+    'signer.uploadNotice': 'Keep this page open while the IPA uploads. You can switch to another tab, but do not close the page or the browser - the upload stops and the partly uploaded file is deleted.',
+    'signer.useLink': 'Use a download link instead',
+    'signer.directLink': 'Direct download link',
+    'signer.linkHint': 'The signing server downloads the IPA from this link, so you can close this page as soon as the job starts. It is only used when no file was uploaded.',
+    'signer.downloadedByServer': 'IPA will be downloaded by the signing server',
+    'signer.keepOpen': 'Keep this page open until the upload is finished.',
+    'signer.completed': 'Completed',
+    'signer.failedBadge': 'Failed',
+    'signer.phBundle': 'e.g., com.example.app',
+    'signer.phName': 'App name on home screen',
+    'signer.phWho': 'Who is signing this build?',
+    'signer.phLink': 'https://example.com/app.ipa',
+    'status.queued': 'queued',
+    'status.in_progress': 'in progress',
+    'status.waiting': 'waiting',
+    'status.requested': 'requested',
+    'status.pending': 'pending',
+    'status.completed': 'completed'
+  },
+  zh: {
+    'signer.unsignedIpa': '未签名 IPA',
+    'signer.noIpa': '未选择 IPA',
+    'signer.chooseHint': '选择要签名的 .ipa 文件',
+    'signer.chooseIpa': '选择 IPA',
+    'signer.uploading': '上传中',
+    'signer.uploadComplete': '上传完成',
+    'signer.uploadFailed': '上传失败',
+    'signer.readyToSign': '可以开始签名',
+    'signer.config': '签名配置',
+    'signer.bundleId': 'Bundle ID',
+    'signer.displayName': '显示名称',
+    'signer.version': '版本',
+    'signer.buildNumber': '构建号',
+    'signer.yourName': '你的名字',
+    'signer.gamesRequest': '将此版本显示在游戏标签页',
+    'signer.advanced': '高级选项',
+    'signer.injectMethod': '注入方式',
+    'signer.injectRecommended': 'insert_dylib（推荐）',
+    'signer.optool': 'optool',
+    'signer.manualOnly': '仅手动',
+    'signer.weakInject': '弱注入（insert_dylib --weak）',
+    'signer.uploadDylib': '上传 dylib',
+    'signer.chooseDylib': '选择 dylib',
+    'signer.noDylib': '未选择 dylib',
+    'signer.dylibUploaded': 'dylib 已上传',
+    'signer.dylibUploadFailed': 'dylib 上传失败',
+    'signer.dylibHint': 'dylib 会先上传到存储桶，再注入到应用中。签名完成后会自动删除。',
+    'signer.dylibsToInject': '要注入的 dylib',
+    'signer.entitlements': '权限配置（JSON）',
+    'signer.signingScript': '签名脚本',
+    'signer.scriptHint': '选择 IPA 以生成签名脚本',
+    'signer.copyScript': '复制脚本',
+    'signer.signIpa': '签名 IPA',
+    'signer.jobs': '签名任务',
+    'signer.loading': '加载中…',
+    'signer.noJobs': '暂无任务。发起一个签名任务后将在此显示。',
+    'signer.viewLogs': '查看日志',
+    'signer.scriptCopied': '脚本已复制',
+    'signer.loadFailed': '加载数据失败',
+    'signer.jobStarted': '签名任务已启动 - 请求号 ',
+    'signer.uploadFailedPrefix': '上传失败：',
+    'signer.uploadNotice': '上传时请保持此页面打开。可以切换到其他标签页，但请勿关闭页面或浏览器，否则上传会中断，未上传完的文件会被删除。',
+    'signer.useLink': '改用下载链接',
+    'signer.directLink': '直接下载链接',
+    'signer.linkHint': '签名服务器会从这个链接下载 IPA，因此任务开始后即可关闭此页面。仅在没有上传文件时才会使用。',
+    'signer.downloadedByServer': 'IPA 将由签名服务器下载',
+    'signer.keepOpen': '上传完成前请保持此页面打开。',
+    'signer.completed': '已完成',
+    'signer.failedBadge': '失败',
+    'signer.phBundle': '例如 com.example.app',
+    'signer.phName': '主屏幕上的应用名称',
+    'signer.phWho': '谁在签名这个版本？',
+    'signer.phLink': '例如 https://example.com/app.ipa',
+    'status.queued': '排队中',
+    'status.in_progress': '进行中',
+    'status.waiting': '等待中',
+    'status.requested': '已请求',
+    'status.pending': '等待中',
+    'status.completed': '已完成'
   }
-  document.querySelectorAll('input[placeholder],textarea[placeholder]').forEach(function(el){
-    var cur=el.getAttribute('placeholder')||'';
-    if(!el._enPh)el._enPh=(EN[cur]||cur);
-    var ph=el._enPh;
-    el.setAttribute('placeholder',(lang==='zh'&&PH[ph])?PH[ph]:ph);
-  });
-}
-function applyTranslations(){translateTextNodes();syncLangUi();}
-
-function flagOf(code){
-  for(var i=0;i<LANGS.length;i++)if(LANGS[i].code===code)return LANGS[i].flag;
-  return LANGS[0].flag;
-}
-var langBtn=document.getElementById('langBtn');
-var langMenu=document.getElementById('langMenu');
-var langFlag=document.getElementById('langFlag');
-function syncLangUi(){
-  if(langFlag)langFlag.textContent=flagOf(lang);
-  if(langMenu)langMenu.querySelectorAll('button[data-lang]').forEach(function(b){
-    b.setAttribute('aria-checked',b.dataset.lang===lang?'true':'false');
-  });
-  document.documentElement.lang=lang==='zh'?'zh-CN':'en';
-}
-function openLangMenu(){langMenu.hidden=false;langBtn.setAttribute('aria-expanded','true');}
-function closeLangMenu(){langMenu.hidden=true;langBtn.setAttribute('aria-expanded','false');}
-function setLang(code){
-  if(code!=='zh'&&code!=='en')return;
-  lang=code;
-  try{localStorage.setItem(LANG_KEY,code);}catch(e){}
-  applyTranslations();
-  try{
-    if(typeof renderJobs==='function')renderJobs();
-    if(typeof renderUploadState==='function')renderUploadState();
-    if(typeof updateDylibSelect==='function')updateDylibSelect();
-  }catch(e){console.error('i18n re-render failed:',e);}
-  closeLangMenu();
-  if(window.parent&&window.parent!==window){
-    try{window.parent.postMessage({type:'korridor:lang',lang:code},'*');}catch(e){}
+};
+(function () {
+  'use strict';
+  // Merge the strings into the dictionary of the page (the hub owns it).
+  if (typeof I18N !== 'undefined') {
+    Object.keys(SIGNER_I18N.en).forEach(function (key) {
+      I18N.en[key] = SIGNER_I18N.en[key];
+      I18N.zh[key] = SIGNER_I18N.zh[key];
+    });
   }
-}
-if(langBtn){
-  langBtn.addEventListener('click',function(e){
-    e.stopPropagation();
-    if(langMenu.hidden)openLangMenu();else closeLangMenu();
-  });
-  langMenu.addEventListener('click',function(e){
-    var b=e.target.closest('button[data-lang]');
-    if(b)setLang(b.dataset.lang);
-  });
-  document.addEventListener('click',function(e){
-    var p=document.getElementById('langPicker');
-    if(p&&!p.contains(e.target))closeLangMenu();
-  });
-  document.addEventListener('keydown',function(e){if(e.key==='Escape')closeLangMenu();});
-}
-if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',applyTranslations);
-else applyTranslations();
-window.addEventListener('message',function(e){
-  if(e.source===window)return;
-  var d=e.data;
-  if(d&&d.type==='korridor:lang'&&(d.lang==='zh'||d.lang==='en'))setLang(d.lang);
-});
-window.addEventListener('korridor:lang',function(e){setLang(e.detail&&e.detail.lang);});
 })();
 </script>
 <script>
@@ -464,6 +441,8 @@ function formatBytes(bytes){
   return (bytes/1024/1024/1024).toFixed(2)+' GB';
 }
 function showToast(msg,type='info'){
+  // The hub has its own toast, so both use the same one.
+  if(typeof toast==='function'){toast(msg,type);return;}
   const el=document.getElementById('toast');
   el.textContent=msg;
   el.className='toast '+(type==='success'?'success':type==='error'?'error':'');

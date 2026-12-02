@@ -6,7 +6,7 @@
 # Required env: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET
 # Optional env: BUNDLE_ID, VERSION, BUILD_NUMBER, R2_PUBLIC_BASE_URL, PRESIGN_EXPIRES,
 #               REQUEST_ID, GITHUB_RUN_ID, REQUEST_GAMES, REQUESTER, DISPLAY_NAME,
-#               IPA_R2_KEY
+#               IPA_R2_KEY, DYLIB_R2_KEYS
 
 set -euo pipefail
 
@@ -264,6 +264,23 @@ if [[ "$STAGED_KEY" == builds/u* ]]; then
   aws s3 rm "s3://${R2_BUCKET}/${STAGED_KEY}" \
     --endpoint-url "$ENDPOINT" || \
     echo "::warning::Could not remove the staged upload ${STAGED_KEY}"
+fi
+
+# --- remove the uploaded dylibs ----------------------------------------------
+# A dylib that was uploaded for this run is injected into the signed app, so
+# the copy in the bucket is not needed any more.
+if [[ -n "${DYLIB_R2_KEYS:-}" ]]; then
+  IFS=',' read -ra DYLIB_KEYS <<< "$DYLIB_R2_KEYS"
+  for key in "${DYLIB_KEYS[@]}"; do
+    key="$(printf '%s' "$key" | tr -d '[:space:]')"
+    [[ -z "$key" ]] && continue
+    if [[ "$key" == dylibs/* ]]; then
+      echo "Removing the uploaded dylib s3://${R2_BUCKET}/${key}"
+      aws s3 rm "s3://${R2_BUCKET}/${key}" \
+        --endpoint-url "$ENDPOINT" || \
+        echo "::warning::Could not remove the uploaded dylib ${key}"
+    fi
+  done
 fi
 
 echo "Uploaded signed IPA to s3://${R2_BUCKET}/${IPA_OBJECT}"
