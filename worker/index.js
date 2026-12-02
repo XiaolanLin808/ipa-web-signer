@@ -8,7 +8,17 @@
  * - Admin area (login, list every signed build, publish to the Games tab)
  * - GitHub API proxy (trigger workflow, get status)
  * - CORS handling
+ *
+ * It also runs a scheduled cleanup (see the cron trigger in wrangler.toml):
+ * every hour it removes the staged uploads and the unfinished multipart
+ * uploads that nobody finished, so the bucket does not fill up with files
+ * that are never used.
  */
+
+// How long a staged upload (builds/u...) may stay in the bucket.
+const STAGED_UPLOAD_MAX_AGE_MS = 2 * 60 * 60 * 1000; // 2 hours
+// How long an unfinished multipart upload may keep its parts.
+const OPEN_UPLOAD_MAX_AGE_MS = 60 * 60 * 1000; // 1 hour
 
 export default {
   async fetch(request, env, ctx) {
@@ -60,8 +70,77 @@ export default {
       console.error('Worker error:', e);
       return jsonResponse({ error: e.message }, { status: 500, headers: corsHeaders });
     }
-  }
+  },
+
+  /**
+   * Runs once an hour (cron trigger).
+   *
+   * Removes what an upload leaves behind when it is not finished:
+   * - the staged objects under builds/u... that were never signed,
+   * - the parts of multipart uploads that were never completed.
+   *
+   * Signed builds under signed/ are never touched: they are the published
+   * builds and an admin removes them with the Reject button.
+   */
+  async scheduled(event, env, ctx) {
+    try {
+      const result = await cleanupStagedUploads(env);
+      console.log('cleanup finished:', JSON.stringify(result));
+    } catch (e) {
+      console.error('cleanup failed:', e);
+    }
+  },
 };
+
+/**
+ * Delete the staged uploads and abort the unfinished multipart uploads.
+ *
+ * The limits can be overridden with the STAGED_UPLOAD_MAX_AGE_MS and
+ * OPEN_UPLOAD_MAX_AGE_MS variables (milliseconds).
+ */
+async function cleanupStagedUploads(env) {
+  const bucket = env.R2_BUCKET;
+  const bucketName = env.R2_BUCKET_NAME || 'korridor-private';
+  const now = Date.now();
+  const stagedMaxAge = Number(env.STAGED_UPLOAD_MAX_AGE_MS || STAGED_UPLOAD_MAX_AGE_MS);
+  const openMaxAge = Number(env.OPEN_UPLOAD_MAX_AGE_MS || OPEN_UPLOAD_MAX_AGE_MS);
+  const deletedObjects = [];
+  const abortedUploads = [];
+
+  if (bucket) {
+    // Staged objects: an IPA that was uploaded but never signed (or whose
+    // signing run already published the signed copy).
+    let cursor;
+    for (let round = 0; round < 10; round++) {
+      const listed = await bucket.list({ prefix: 'builds/u', limit: 1000, cursor });
+      for (const object of listed.objects || []) {
+        const uploaded = object.uploaded ? object.uploaded.getTime() : 0;
+        if (now - uploaded > stagedMaxAge) {
+          await bucket.delete(object.key);
+          deletedObjects.push(object.key);
+        }
+      }
+      if (!listed.truncated || !listed.cursor) break;
+      cursor = listed.cursor;
+    }
+  }
+
+  // Unfinished multipart uploads: their parts take up space until R2 aborts
+  // them a week later.
+  const uploads = await listMultipartUploads(env, bucketName, 'builds/u');
+  for (const upload of uploads) {
+    const started = upload.initiated ? upload.initiated.getTime() : 0;
+    if (!started || now - started > openMaxAge) {
+      const ok = await abortMultipartUpload(env, bucketName, upload.key, upload.uploadId);
+      if (ok) abortedUploads.push(upload.key);
+    }
+  }
+
+  return {
+    deletedObjects: deletedObjects.length,
+    abortedUploads: abortedUploads.length,
+  };
+}
 
 async function handleR2(request, env, path, corsHeaders) {
   const url = new URL(request.url);
@@ -175,6 +254,8 @@ async function handleR2(request, env, path, corsHeaders) {
   //                                                -> { urls: [{ partNumber, url }] }
   //   POST   /api/r2/multipart/complete?key=...&uploadId=...  body: { parts: [...] }
   //   DELETE /api/r2/multipart/abort?key=...&uploadId=...
+  //   POST   /api/r2/multipart/abort?key=...&uploadId=...  (same thing, so
+  //           the browser can send it with sendBeacon when the page closes)
   // ---------------------------------------------------------------------
   if (action === 'multipart/init' && request.method === 'POST') {
     const key = url.searchParams.get('key');
@@ -241,7 +322,7 @@ async function handleR2(request, env, path, corsHeaders) {
     return jsonResponse({ success: true, key }, corsHeaders);
   }
 
-  if (action === 'multipart/abort' && request.method === 'DELETE') {
+  if (action === 'multipart/abort' && (request.method === 'DELETE' || request.method === 'POST')) {
     const key = url.searchParams.get('key');
     const uploadId = url.searchParams.get('uploadId');
     if (!key || !uploadId) {
@@ -362,6 +443,56 @@ async function abortMultipartUpload(env, bucketName, key, uploadId) {
     env, bucketName, 'DELETE', key, [['uploadId', uploadId]], '', {}
   );
   return result.ok;
+}
+
+/**
+ * List the multipart uploads that were started but never finished.
+ *
+ * The parts of an open upload still take up space in the bucket, so the
+ * cleanup job aborts the ones that are left over.
+ */
+async function listMultipartUploads(env, bucketName, prefix) {
+  const pairs = [];
+  if (prefix) pairs.push(['prefix', prefix]);
+  pairs.push(['uploads', '']);
+
+  const result = await s3Request(env, bucketName, 'GET', '', pairs, '', {});
+  if (!result.ok) {
+    console.error('ListMultipartUploads failed:', result.error);
+    return [];
+  }
+
+  const uploads = [];
+  const re = /<Upload>([\s\S]*?)<\/Upload>/g;
+  let match;
+  while ((match = re.exec(result.body || '')) !== null) {
+    const block = match[1];
+    const key = /<Key>([\s\S]*?)<\/Key>/.exec(block);
+    const uploadId = /<UploadId>([\s\S]*?)<\/UploadId>/.exec(block);
+    const initiated = /<Initiated>([\s\S]*?)<\/Initiated>/.exec(block);
+    if (!key || !uploadId) continue;
+    uploads.push({
+      key: decodeXml(key[1]),
+      uploadId: uploadId[1],
+      initiated: initiated ? new Date(initiated[1]) : null,
+    });
+  }
+  return uploads;
+}
+
+/**
+ * Undo the XML escaping of a key that came back from the S3 API.
+ */
+function decodeXml(value) {
+  const LT = String.fromCharCode(60);  // <
+  const GT = String.fromCharCode(62);  // >
+  const AMP = String.fromCharCode(38); // &
+  return String(value)
+    .split('&' + 'lt;').join(LT)
+    .split('&' + 'gt;').join(GT)
+    .split('&' + 'quot;').join('"')
+    .split('&' + 'apos;').join("'")
+    .split('&' + 'amp;').join(AMP);
 }
 
 /**

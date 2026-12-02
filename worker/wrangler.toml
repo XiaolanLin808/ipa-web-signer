@@ -17,6 +17,11 @@ vars = {
 binding = "R2_BUCKET"
 bucket_name = "korridor-private"
 
+# The cleanup job: every hour it removes the staged uploads and the unfinished
+# multipart uploads, so nothing that was never used stays in the bucket.
+[triggers]
+crons = ["0 * * * *"]
+
 # Required secrets (set via: wrangler secret put SECRET_NAME)
 # GITHUB_TOKEN = "ghp_xxx"
 # R2_ACCOUNT_ID = "your-account-id"

@@ -5,7 +5,8 @@
 #
 # Required env: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET
 # Optional env: BUNDLE_ID, VERSION, BUILD_NUMBER, R2_PUBLIC_BASE_URL, PRESIGN_EXPIRES,
-#               REQUEST_ID, GITHUB_RUN_ID, REQUEST_GAMES, REQUESTER, DISPLAY_NAME
+#               REQUEST_ID, GITHUB_RUN_ID, REQUEST_GAMES, REQUESTER, DISPLAY_NAME,
+#               IPA_R2_KEY
 
 set -euo pipefail
 
@@ -248,6 +249,22 @@ aws s3 cp artifacts/build.json "s3://${R2_BUCKET}/builds-registry/${BUILD_ID}.js
   --cache-control 'no-cache,max-age=0,must-revalidate'
 
 echo "Registered build: ${BUILD_ID} (requestGames=${REQUEST_GAMES_JSON})"
+
+# --- remove the staged upload -------------------------------------------------
+# The unsigned IPA that was uploaded for this run is a temporary copy: the
+# signed build is published under signed/ above, so the upload is deleted here
+# instead of sitting in the bucket and taking up space for good.
+#
+# Only the staging area (builds/u...) is cleaned up. The source IPAs that live
+# under builds/<version>-<build>-<hash>/ are kept on purpose: they are the
+# input for the next signing run.
+STAGED_KEY="${IPA_R2_KEY:-}"
+if [[ "$STAGED_KEY" == builds/u* ]]; then
+  echo "Removing the staged upload s3://${R2_BUCKET}/${STAGED_KEY}"
+  aws s3 rm "s3://${R2_BUCKET}/${STAGED_KEY}" \
+    --endpoint-url "$ENDPOINT" || \
+    echo "::warning::Could not remove the staged upload ${STAGED_KEY}"
+fi
 
 echo "Uploaded signed IPA to s3://${R2_BUCKET}/${IPA_OBJECT}"
 echo "Install link: ${INSTALL_LINK}"

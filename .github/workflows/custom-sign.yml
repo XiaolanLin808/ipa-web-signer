@@ -353,6 +353,9 @@ jobs:
           # admin can review the request.
           REQUEST_GAMES: ${{ inputs.request_games }}
           REQUESTER: ${{ inputs.requester }}
+          # The unsigned IPA that was uploaded for this run. The publish step
+          # deletes it again so the bucket does not keep a copy of every IPA.
+          IPA_R2_KEY: ${{ inputs.ipa_r2_key }}
         run: |
           set -euo pipefail
           bash scripts/upload-to-r2.sh "$OUTPUT_PATH"

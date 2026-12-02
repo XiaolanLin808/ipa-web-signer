@@ -52,7 +52,7 @@
     gap: 16px;
     flex-wrap: wrap;
   }
-  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand { display: flex; align-items: center; gap: 12px; order: 1; }
   .logo {
     width: 38px; height: 38px;
     border-radius: 11px;
@@ -71,6 +71,8 @@
     background: var(--panel);
     border: 1px solid var(--border);
     border-radius: 12px;
+    order: 2;
+    margin-left: auto;
   }
   nav[role="tablist"] button {
     appearance: none;
@@ -95,7 +97,7 @@
   .tab-ico { font-size: 1.05em; line-height: 1; }
 
   /* ---------- language picker (flags) ---------- */
-  .lang { position: relative; }
+  .lang { position: relative; order: 3; }
   .lang-btn {
     appearance: none;
     display: inline-flex; align-items: center; gap: 8px;
@@ -285,11 +287,83 @@
   }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
+  /* ---------- small screens (phones) ---------- */
   @media (max-width: 640px) {
-    .bar { padding-top: 14px; }
-    nav[role="tablist"] { width: 100%; }
-    nav[role="tablist"] button { flex: 1; justify-content: center; padding: 9px 8px; }
-    iframe { height: calc(100vh - 300px); min-height: 520px; }
+    .bar { padding: 12px 14px 10px; gap: 10px; }
+    .brand { order: 1; flex: 1 1 auto; min-width: 0; }
+    .brand h1 { font-size: 1.02rem; }
+    .brand small { font-size: .72rem; }
+    .logo { width: 34px; height: 34px; border-radius: 10px; font-size: 13px; }
+
+    /* the flag sits next to the title, the tabs get their own full-width row */
+    .lang { order: 2; margin-left: auto; }
+    .lang-btn { min-height: 44px; padding: 8px 12px; }
+    .lang-menu { min-width: 158px; }
+
+    nav[role="tablist"] {
+      order: 3; width: 100%; margin-left: 0; gap: 4px; padding: 5px;
+    }
+    nav[role="tablist"] button {
+      flex: 1 1 0; min-width: 0; justify-content: center;
+      padding: 11px 4px; gap: 5px; font-size: .84rem;
+      white-space: nowrap; overflow: hidden;
+    }
+    nav[role="tablist"] button span:not(.tab-ico) {
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .tab-ico { font-size: .92em; }
+
+    .wrap { padding: 18px 14px 36px; }
+    h2.section { margin-bottom: 14px; }
+
+    /* game cards */
+    .cards { grid-template-columns: 1fr; gap: 14px; }
+    .card { padding: 16px; gap: 12px; }
+    .card-top { gap: 12px; }
+    .art { width: 52px; height: 52px; border-radius: 13px; font-size: 1.15rem; }
+    .card h3 { font-size: 1.04rem; }
+    .actions { gap: 8px; }
+    .actions .btn { flex: 1 1 100%; justify-content: center; min-height: 46px; }
+    #gamesNote {
+      display: block; text-align: center;
+      padding: 26px 16px;
+      border: 1px dashed var(--border); border-radius: var(--radius);
+    }
+
+    /* the embedded signer */
+    .embed-bar { padding: 8px 10px; }
+    .embed-bar .dots { display: none; }
+    .embed-bar .url { display: none; }
+    .embed-bar .btn {
+      margin-left: auto; padding: 9px 14px; font-size: .83rem;
+      white-space: nowrap; min-height: 40px;
+    }
+    iframe { height: calc(100vh - 230px); min-height: 460px; }
+
+    /* admin */
+    .admin-login { max-width: none; }
+    .admin-login input { min-height: 46px; font-size: 16px; }
+    .admin-toolbar { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .segmented { grid-column: 1 / -1; display: flex; }
+    .segmented button { flex: 1 1 0; min-height: 44px; font-size: .82rem; }
+    .admin-toolbar .btn { min-height: 44px; justify-content: center; padding: 10px 12px; }
+    .builds { gap: 10px; }
+    .build { padding: 14px; gap: 10px; }
+    .build-head { flex-direction: column; gap: 8px; }
+    .build-title { font-size: .95rem; }
+    .build-meta { font-size: .78rem; }
+    .flags { gap: 6px; }
+    .flag-pill { font-size: .74rem; padding: 4px 10px; }
+    .build-actions { gap: 8px; }
+    .build-name-input {
+      flex: 1 1 100%; min-width: 0; min-height: 44px; font-size: 16px;
+    }
+    .build-actions .btn {
+      flex: 1 1 auto; justify-content: center;
+      min-height: 44px; padding: 10px 12px;
+    }
+
+    footer { padding: 18px 14px 28px; }
   }
 </style>
 </head>
@@ -305,36 +379,34 @@
       </div>
     </div>
 
-    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-      <nav role="tablist" aria-label="Hub sections">
-        <button role="tab" id="tab-games" aria-controls="panel-games" aria-selected="true" data-tab="games">
-          <span class="tab-ico" aria-hidden="true">&#127918;</span> <span data-i18n="tab.games">Games</span>
+    <!-- language picker: click the flag of your country -->
+    <div class="lang" id="langPicker">
+      <button class="lang-btn" id="langBtn" aria-haspopup="true" aria-expanded="false"
+              aria-label="Language" data-i18n-aria="a11y.language">
+        <span class="flag" id="langFlag" aria-hidden="true">&#127487;</span>
+        <span class="caret" aria-hidden="true">&#9662;</span>
+      </button>
+      <div class="lang-menu" id="langMenu" role="menu" hidden>
+        <button role="menuitemradio" data-lang="en" aria-checked="true">
+          <span class="flag" aria-hidden="true">&#127487;</span> English
         </button>
-        <button role="tab" id="tab-signer" aria-controls="panel-signer" aria-selected="false" data-tab="signer" tabindex="-1">
-          <span class="tab-ico" aria-hidden="true">&#128295;</span> <span data-i18n="tab.signer">IPA Signer</span>
+        <button role="menuitemradio" data-lang="zh" aria-checked="false">
+          <span class="flag" aria-hidden="true">&#127474;</span> &#20013;&#25991;
         </button>
-        <button role="tab" id="tab-admin" aria-controls="panel-admin" aria-selected="false" data-tab="admin" tabindex="-1">
-          <span class="tab-ico" aria-hidden="true">&#128273;</span> <span data-i18n="tab.admin">Admin</span>
-        </button>
-      </nav>
-
-      <!-- language picker: click the flag of your country -->
-      <div class="lang" id="langPicker">
-        <button class="lang-btn" id="langBtn" aria-haspopup="true" aria-expanded="false"
-                aria-label="Language" data-i18n-aria="a11y.language">
-          <span class="flag" id="langFlag" aria-hidden="true">&#127487;</span>
-          <span class="caret" aria-hidden="true">&#9662;</span>
-        </button>
-        <div class="lang-menu" id="langMenu" role="menu" hidden>
-          <button role="menuitemradio" data-lang="en" aria-checked="true">
-            <span class="flag" aria-hidden="true">&#127487;</span> English
-          </button>
-          <button role="menuitemradio" data-lang="zh" aria-checked="false">
-            <span class="flag" aria-hidden="true">&#127474;</span> &#20013;&#25991;
-          </button>
-        </div>
       </div>
     </div>
+
+    <nav role="tablist" aria-label="Hub sections">
+      <button role="tab" id="tab-games" aria-controls="panel-games" aria-selected="true" data-tab="games">
+        <span class="tab-ico" aria-hidden="true">&#127918;</span> <span data-i18n="tab.games">Games</span>
+      </button>
+      <button role="tab" id="tab-signer" aria-controls="panel-signer" aria-selected="false" data-tab="signer" tabindex="-1">
+        <span class="tab-ico" aria-hidden="true">&#128295;</span> <span data-i18n="tab.signer">IPA Signer</span>
+      </button>
+      <button role="tab" id="tab-admin" aria-controls="panel-admin" aria-selected="false" data-tab="admin" tabindex="-1">
+        <span class="tab-ico" aria-hidden="true">&#128273;</span> <span data-i18n="tab.admin">Admin</span>
+      </button>
+    </nav>
   </div>
 </header>
 
