@@ -53,8 +53,8 @@ CERT_INSTALLER="\${CERT_INSTALLER:-scripts/install-cert.sh}"
 bash "$CERT_INSTALLER" /tmp/cert.p12 "$IOS_P12_PASSWORD" build.keychain
 
 # Install provisioning profile (already downloaded to /tmp/profile.mobileprovision by workflow)
-mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
-cp /tmp/profile.mobileprovision ~/Library/MobileDevice/Provisioning\ Profiles/
+mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+cp /tmp/profile.mobileprovision "$HOME/Library/MobileDevice/Provisioning Profiles/"
 
 # Get the app path
 APP_NAME=$(basename "$APP_PATH")
