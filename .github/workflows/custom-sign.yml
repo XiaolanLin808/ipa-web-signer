@@ -85,14 +85,21 @@ jobs:
           echo "Downloading certificate ID: $CERT_ID"
 
           # P12 + mobileprovision
-          curl -fL --retry 3 --retry-delay 5 -o /tmp/cert.p12 \
+          curl -fL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/cert.p12 \
             "${SIDECERT_API}/api/certificates/download/${CERT_ID}/cert.p12"
-          curl -fL --retry 3 --retry-delay 5 -o /tmp/profile.mobileprovision \
+          curl -fL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/profile.mobileprovision \
             "${SIDECERT_API}/api/certificates/download/${CERT_ID}/cert.mobileprovision"
 
           # Password
-          P12_PASSWORD=$(curl -fsS "${SIDECERT_API}/api/certificates/download/${CERT_ID}/password")
+          P12_PASSWORD=$(curl -fsS --retry 5 --retry-delay 5 --retry-all-errors \
+            "${SIDECERT_API}/api/certificates/download/${CERT_ID}/password")
           echo "P12_PASSWORD=$P12_PASSWORD" >> $GITHUB_ENV
+
+          # Sanity check: the p12 must be a DER PKCS#12 blob, not an error page.
+          if [ ! -s /tmp/cert.p12 ] || [ ! -s /tmp/profile.mobileprovision ]; then
+            echo "::error::Certificate or profile download produced an empty file"
+            exit 1
+          fi
 
           echo "P12:        $(du -h /tmp/cert.p12 | cut -f1)"
           echo "Profile:    $(du -h /tmp/profile.mobileprovision | cut -f1)"
@@ -178,7 +185,7 @@ jobs:
             fi
             echo "Downloading unsigned IPA over HTTP"
             # -f: fail on HTTP errors (a presigned-URL error returns an XML body, not a zip)
-            curl -fL --retry 3 --retry-delay 5 -o unsigned.ipa "$IPA_URL"
+            curl -fL --retry 5 --retry-delay 5 --retry-all-errors -o unsigned.ipa "$IPA_URL"
           fi
 
           SIZE=$(stat -f%z unsigned.ipa)
