@@ -49,6 +49,16 @@ on:
         required: false
         default: ''
         type: string
+      request_games:
+        description: 'Ask the admin to show this build on the Games tab'
+        required: false
+        default: 'false'
+        type: string
+      requester:
+        description: 'Name of the person who requested this build'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -338,6 +348,11 @@ jobs:
           # time never overwrite each other's IPA, manifest or install page.
           REQUEST_ID: ${{ inputs.request_id }}
           GITHUB_RUN_ID: ${{ github.run_id }}
+          # Whether the user asked for this build to be shown on the Games tab
+          # and who asked for it. Both end up in the build registry so the
+          # admin can review the request.
+          REQUEST_GAMES: ${{ inputs.request_games }}
+          REQUESTER: ${{ inputs.requester }}
         run: |
           set -euo pipefail
           bash scripts/upload-to-r2.sh "$OUTPUT_PATH"
@@ -362,6 +377,10 @@ jobs:
           echo "**Cert ID:** ${{ inputs.cert_id }}" >> $GITHUB_STEP_SUMMARY
           echo "**Request ID:** ${{ inputs.request_id || github.run_id }}" >> $GITHUB_STEP_SUMMARY
           echo "**Run ID:** ${{ github.run_id }}" >> $GITHUB_STEP_SUMMARY
+          if [ -n "${{ inputs.requester }}" ]; then
+            echo "**Requester:** ${{ inputs.requester }}" >> $GITHUB_STEP_SUMMARY
+          fi
+          echo "**Requested for the Games tab:** ${{ inputs.request_games }}" >> $GITHUB_STEP_SUMMARY
           echo "**Output:** ${{ env.OUTPUT_PATH }}" >> $GITHUB_STEP_SUMMARY
           if [ "${{ env.UPLOAD_TO_R2 }}" = "true" ]; then
             echo "**Install Link:** ${{ steps.r2_upload.outputs.install_link }}" >> $GITHUB_STEP_SUMMARY

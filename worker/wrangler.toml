@@ -6,7 +6,10 @@ compatibility_flags = ["nodejs_compat"]
 # Environment variables (set via wrangler secret put or dashboard)
 vars = {
   GITHUB_REPO = "XiaolanLin808/ipa-web-signer",
-  R2_BUCKET_NAME = "korridor-private"
+  R2_BUCKET_NAME = "korridor-private",
+  # The bucket's public r2.dev URL. Used to build the install / download links
+  # that are handed out for published builds.
+  R2_PUBLIC_BASE_URL = "https://pub-a389a0d7145848308400196fc87d192d.r2.dev"
 }
 
 # R2 Bucket binding
@@ -19,4 +22,5 @@ bucket_name = "korridor-private"
 # R2_ACCOUNT_ID = "your-account-id"
 # R2_ACCESS_KEY_ID = "your-access-key"
 # R2_SECRET_ACCESS_KEY = "your-secret-key"
-# GITHUB_TOKEN = "ghp_xxx"
+# ADMIN_PASSWORD = "the admin login password"
+# ADMIN_TOKEN_SECRET = "a random string used to sign admin session tokens"

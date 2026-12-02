@@ -4,7 +4,8 @@
 # Usage: bash scripts/upload-to-r2.sh <signed-ipa-path>
 #
 # Required env: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET
-# Optional env: BUNDLE_ID, VERSION, BUILD_NUMBER, R2_PUBLIC_BASE_URL, PRESIGN_EXPIRES
+# Optional env: BUNDLE_ID, VERSION, BUILD_NUMBER, R2_PUBLIC_BASE_URL, PRESIGN_EXPIRES,
+#               REQUEST_ID, GITHUB_RUN_ID, REQUEST_GAMES, REQUESTER, DISPLAY_NAME
 
 set -euo pipefail
 
@@ -70,22 +71,41 @@ from pathlib import Path
 
 ipa = Path(sys.argv[1])
 with zipfile.ZipFile(ipa) as archive:
+    names = archive.namelist()
     info_path = next(
-        name for name in archive.namelist()
+        name for name in names
         if name.startswith("Payload/") and name.endswith(".app/Info.plist")
     )
     info = plistlib.loads(archive.read(info_path))
     print("bundle_id=" + str(info.get("CFBundleIdentifier", "")))
     print("version=" + str(info.get("CFBundleShortVersionString", "")))
     print("build=" + str(info.get("CFBundleVersion", "")))
+    print("display_name=" + str(info.get("CFBundleDisplayName") or info.get("CFBundleName") or ""))
+    # Dylibs that are bundled in the app (injected tweaks). UnityFramework is
+    # a framework, not a dylib, so it is not listed here.
+    dylibs = sorted({
+        name.rsplit("/", 1)[-1]
+        for name in names
+        if name.lower().endswith(".dylib")
+    })
+    print("dylibs=" + ",".join(dylibs))
 PY
 )
 
 BUNDLE_ID="$(printf '%s\n' "$META" | sed -n 's/^bundle_id=//p')"
+SIGNED_VERSION="$(printf '%s\n' "$META" | sed -n 's/^version=//p')"
+SIGNED_BUILD="$(printf '%s\n' "$META" | sed -n 's/^build=//p')"
+DISPLAY_NAME="$(printf '%s\n' "$META" | sed -n 's/^display_name=//p')"
+DYLIB_LIST="$(printf '%s\n' "$META" | sed -n 's/^dylibs=//p')"
 echo "Signed bundle id: ${BUNDLE_ID}"
 if [[ -z "$BUNDLE_ID" ]]; then
   echo "Could not read CFBundleIdentifier from the signed IPA." >&2
   exit 1
+fi
+if [[ -n "$DYLIB_LIST" ]]; then
+  echo "Bundled dylibs: ${DYLIB_LIST}"
+else
+  echo "Bundled dylibs: none"
 fi
 
 IPA_OBJECT="${OBJECT_PREFIX}/${BUNDLE_ID}.ipa"
@@ -172,6 +192,62 @@ INSTALL_LINK="itms-services://?action=download-manifest&url=${MANIFEST_URL}"
 printf '%s\n' "$INSTALL_LINK" > artifacts/install-link.txt
 printf '%s\n' "$IPA_URL" > artifacts/ipa-url.txt
 printf '%s\n' "$IPA_OBJECT" > artifacts/ipa-object-name
+
+# --- build registry ---------------------------------------------------------
+# Every signed build is recorded so the admin can review it later. The entry
+# holds the requester, the bundle id, whether the build bundles a dylib and
+# whether the user asked for it to be shown on the Games tab.
+BUILD_ID="$(basename "$OBJECT_PREFIX")"
+REQUEST_GAMES="${REQUEST_GAMES:-false}"
+case "$REQUEST_GAMES" in
+  true|TRUE|True|1) REQUEST_GAMES_JSON="true" ;;
+  *) REQUEST_GAMES_JSON="false" ;;
+esac
+
+python3 - "$BUILD_ID" "$BUNDLE_ID" "$SIGNED_VERSION" "$SIGNED_BUILD" "$DISPLAY_NAME" \
+  "$DYLIB_LIST" "$REQUEST_GAMES_JSON" "${REQUESTER:-}" "${REQUEST_ID:-}" \
+  "${GITHUB_RUN_ID:-}" "$OBJECT_PREFIX" "$IPA_OBJECT" "$MANIFEST_OBJECT" \
+  "$PAGE_OBJECT" "$INPUT_IPA" <<'PY'
+import json
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+(build_id, bundle_id, version, build_number, display_name, dylib_csv,
+ request_games, requester, request_id, run_id, prefix, ipa_key, manifest_key,
+ page_key, ipa_path) = sys.argv[1:16]
+
+dylibs = [d for d in dylib_csv.split(",") if d]
+
+record = {
+    "id": build_id,
+    "prefix": prefix,
+    "bundleId": bundle_id,
+    "version": version,
+    "buildNumber": build_number,
+    "displayName": display_name or build_id,
+    "requester": requester,
+    "requestId": request_id,
+    "runId": run_id,
+    "requestGames": request_games == "true",
+    "hasDylib": bool(dylibs),
+    "dylibs": dylibs,
+    "size": os.path.getsize(ipa_path),
+    "signedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+    "ipaKey": ipa_key,
+    "manifestKey": manifest_key,
+    "pageKey": page_key,
+}
+
+Path("artifacts/build.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
+PY
+
+aws s3 cp artifacts/build.json "s3://${R2_BUCKET}/builds-registry/${BUILD_ID}.json" \
+  --endpoint-url "$ENDPOINT" --no-progress --content-type application/json \
+  --cache-control 'no-cache,max-age=0,must-revalidate'
+
+echo "Registered build: ${BUILD_ID} (requestGames=${REQUEST_GAMES_JSON})"
 
 echo "Uploaded signed IPA to s3://${R2_BUCKET}/${IPA_OBJECT}"
 echo "Install link: ${INSTALL_LINK}"

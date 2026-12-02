@@ -16,9 +16,12 @@
     --accent: #4c8dff;
     --accent-2: #2f6fe0;
     --ok: #3ddc97;
+    --warn: #f5b942;
+    --bad: #ff6b6b;
     --radius: 14px;
   }
   * { box-sizing: border-box; }
+  .hidden { display: none !important; }
   html, body { height: 100%; }
   body {
     margin: 0;
@@ -185,6 +188,9 @@
   .btn:hover { filter: brightness(1.08); }
   .btn-primary { background: linear-gradient(140deg, var(--accent), var(--accent-2)); color: #fff; }
   .btn-ghost { background: var(--panel-2); color: var(--fg); border-color: var(--border); }
+  .btn-ok { background: rgba(61, 220, 151, .16); color: var(--ok); border-color: rgba(61, 220, 151, .45); }
+  .btn-bad { background: rgba(255, 107, 107, .14); color: var(--bad); border-color: rgba(255, 107, 107, .4); }
+  .btn:disabled { opacity: .5; cursor: not-allowed; filter: none; }
 
   .note { color: var(--muted); font-size: .84rem; line-height: 1.6; }
   .note code { background: var(--panel-2); border: 1px solid var(--border); padding: 1px 6px; border-radius: 6px; font-size: .82em; }
@@ -206,6 +212,68 @@
   .embed-bar .url { color: var(--muted); font-size: .8rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   iframe { display: block; width: 100%; height: calc(100vh - 250px); min-height: 620px; border: 0; background: #111; }
 
+  /* ---------- admin ---------- */
+  .admin-login {
+    max-width: 420px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .admin-login label { color: var(--muted); font-size: .9rem; }
+  .admin-login input {
+    width: 100%;
+    padding: 11px 13px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    color: var(--fg);
+    font: inherit;
+  }
+  .admin-login input:focus { outline: none; border-color: var(--accent); }
+  .admin-error { color: var(--bad); min-height: 1.2em; }
+  .admin-toolbar {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    margin-bottom: 16px;
+  }
+  .segmented { display: inline-flex; gap: 4px; padding: 4px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
+  .segmented button {
+    appearance: none; border: 0; background: transparent; color: var(--muted);
+    font: inherit; font-size: .85rem; font-weight: 600;
+    padding: 7px 13px; border-radius: 8px; cursor: pointer;
+  }
+  .segmented button[aria-pressed="true"] { background: rgba(76, 141, 255, .2); color: var(--fg); }
+  .builds { display: flex; flex-direction: column; gap: 12px; }
+  .build {
+    background: linear-gradient(180deg, var(--panel), #13161b);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px 18px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .build-head { display: flex; justify-content: space-between; gap: 14px; flex-wrap: wrap; align-items: flex-start; }
+  .build-title { font-weight: 700; font-size: 1.02rem; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .build-version { color: var(--muted); font-weight: 600; font-size: .86rem; }
+  .build-meta { color: var(--muted); font-size: .82rem; margin-top: 3px; }
+  .flags { display: flex; gap: 7px; flex-wrap: wrap; }
+  .flag-pill {
+    font-size: .72rem; font-weight: 700; letter-spacing: .3px;
+    padding: 3px 9px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--panel-2); color: var(--muted);
+  }
+  .flag-pill.request { color: var(--warn); border-color: rgba(245, 185, 66, .45); background: rgba(245, 185, 66, .12); }
+  .flag-pill.live { color: var(--ok); border-color: rgba(61, 220, 151, .45); background: rgba(61, 220, 151, .12); }
+  .flag-pill.dylib { color: #c39bff; border-color: rgba(195, 155, 255, .45); background: rgba(195, 155, 255, .12); }
+  .build-actions { display: flex; gap: 9px; flex-wrap: wrap; align-items: center; }
+  .build-actions .btn { padding: 8px 13px; font-size: .83rem; }
+  .build-name-input {
+    flex: 1; min-width: 170px;
+    padding: 8px 11px; border-radius: 9px;
+    border: 1px solid var(--border); background: var(--panel-2); color: var(--fg);
+    font: inherit; font-size: .88rem;
+  }
+  .build-name-input:focus { outline: none; border-color: var(--accent); }
+  .build-muted { color: var(--muted); font-size: .82rem; }
+
   footer { color: var(--muted); font-size: .8rem; text-align: center; padding: 22px 20px 34px; }
   footer a { color: var(--muted); }
 
@@ -221,7 +289,7 @@
   @media (max-width: 640px) {
     .bar { padding-top: 14px; }
     nav[role="tablist"] { width: 100%; }
-    nav[role="tablist"] button { flex: 1; justify-content: center; }
+    nav[role="tablist"] button { flex: 1; justify-content: center; padding: 9px 8px; }
     iframe { height: calc(100vh - 300px); min-height: 520px; }
   }
 </style>
@@ -245,6 +313,9 @@
         </button>
         <button role="tab" id="tab-signer" aria-controls="panel-signer" aria-selected="false" data-tab="signer" tabindex="-1">
           <span class="tab-ico" aria-hidden="true">&#128990;</span> <span data-i18n="tab.signer">IPA Signer</span>
+        </button>
+        <button role="tab" id="tab-admin" aria-controls="panel-admin" aria-selected="false" data-tab="admin" tabindex="-1">
+          <span class="tab-ico" aria-hidden="true">&#128273;</span> <span data-i18n="tab.admin">Admin</span>
         </button>
       </nav>
 
@@ -293,16 +364,37 @@
         <iframe id="signerFrame" title="IPA Signer"
                 loading="lazy"></iframe>
       </div>
-      <p class="note" style="margin-top:14px" data-i18n="signer.note">
-        The signer runs GitHub Actions on a macOS runner. Multiple people can sign at the same
-        time &mdash; each request gets its own run and its own published build.
-      </p>
+    </div>
+  </section>
+
+  <!-- ------------------------------------------------------------- Admin -->
+  <section role="tabpanel" id="panel-admin" aria-labelledby="tab-admin">
+    <div class="wrap">
+      <h2 class="section" data-i18n="admin.heading">Admin</h2>
+
+      <div class="card admin-login" id="adminLogin">
+        <label for="adminPassword" data-i18n="admin.password">Password</label>
+        <input type="password" id="adminPassword" autocomplete="current-password">
+        <button class="btn btn-primary" id="adminLoginBtn" data-i18n="admin.signIn">Sign in</button>
+        <p class="note admin-error" id="adminError" role="alert"></p>
+      </div>
+
+      <div id="adminPanel" class="hidden">
+        <div class="admin-toolbar">
+          <div class="segmented" role="group" aria-label="Filter">
+            <button type="button" data-filter="requests" aria-pressed="true" data-i18n="admin.filterRequests">Pending requests</button>
+            <button type="button" data-filter="all" aria-pressed="false" data-i18n="admin.filterAll">All builds</button>
+          </div>
+          <button class="btn btn-ghost" id="adminRefresh" style="padding:8px 13px;font-size:.83rem" data-i18n="admin.refresh">Refresh</button>
+          <button class="btn btn-ghost" id="adminLogout" style="padding:8px 13px;font-size:.83rem" data-i18n="admin.signOut">Sign out</button>
+        </div>
+        <div class="builds" id="adminBuilds"></div>
+      </div>
     </div>
   </section>
 </main>
 
 <footer>
-  <span data-i18n="footer.hosted">Hosted on Cloudflare R2</span> &middot;
   <a href="https://korridor-ipa-signer.xiaolanlin808.workers.dev/" target="_blank" rel="noopener" data-i18n="tab.signer">IPA Signer</a>
 </footer>
 
@@ -313,9 +405,9 @@
   'use strict';
 
   var API_BASE = 'https://korridor-ipa-signer-api.xiaolanlin808.workers.dev/api';
-  var PUBLIC_BASE = 'https://pub-a389a0d7145848308400196fc87d192d.r2.dev';
   var SIGNER_URL = 'https://korridor-ipa-signer.xiaolanlin808.workers.dev/';
   var LANG_KEY = 'korridor.lang';
+  var TOKEN_KEY = 'korridor.admin.token';
   // True once the embedded signer has actually loaded.
   var frameLoaded = false;
 
@@ -327,21 +419,46 @@
       'a11y.language': 'Language',
       'tab.games': 'Games',
       'tab.signer': 'IPA Signer',
+      'tab.admin': 'Admin',
       'games.heading': 'Available games',
       'games.loading': 'Looking for the latest signed build…',
       'games.ready': 'Install directly on an iPhone, or download the IPA and install it with any OTA tool.',
-      'games.none': 'No signed builds are published yet.',
-      'games.pending': 'No signed build published yet.',
-      'games.unreachable': 'Could not reach the build list. Open the install page directly.',
-      'games.openInstallPage': 'Open the install page directly',
+      'games.none': 'No signed build is published yet.',
+      'games.unreachable': 'Could not reach the build list. Please try again in a moment.',
       'game.signed': 'signed',
       'game.install': 'Install on iPhone',
       'game.download': 'Download IPA',
       'game.installPage': 'Install page',
-      'game.blurb': 'A roguelike dungeon crawler. Sign and install the iPhone build.',
       'signer.openNew': 'Open in new tab',
-      'signer.note': 'The signer runs GitHub Actions on a macOS runner. Multiple people can sign at the same time — each request gets its own run and its own published build.',
-      'footer.hosted': 'Hosted on Cloudflare R2'
+      'admin.heading': 'Admin',
+      'admin.password': 'Password',
+      'admin.signIn': 'Sign in',
+      'admin.signOut': 'Sign out',
+      'admin.refresh': 'Refresh',
+      'admin.filterRequests': 'Pending requests',
+      'admin.filterAll': 'All builds',
+      'admin.loginFailed': 'Wrong password.',
+      'admin.loginError': 'Could not sign in.',
+      'admin.loading': 'Loading…',
+      'admin.emptyRequests': 'No build is waiting for approval.',
+      'admin.emptyAll': 'No build has been signed yet.',
+      'admin.requested': 'Games request',
+      'admin.notRequested': 'Not requested',
+      'admin.dylibYes': 'Dylib: yes',
+      'admin.dylibNo': 'Dylib: no',
+      'admin.dylibUnknown': 'Dylib: unknown',
+      'admin.published': 'Published',
+      'admin.approve': 'Approve',
+      'admin.reject': 'Reject',
+      'admin.unpublish': 'Unpublish',
+      'admin.confirmReject': 'Reject this build? Every file of it is deleted from storage.',
+      'admin.nameLabel': 'Name on the Games tab',
+      'admin.signedAt': 'Signed',
+      'admin.by': 'by',
+      'admin.approved': 'Build approved.',
+      'admin.rejected': 'Build rejected and deleted.',
+      'admin.unpublished': 'Build removed from the Games tab.',
+      'admin.failed': 'The action failed.'
     },
     zh: {
       'hub.title': 'Korridor 中转站',
@@ -349,21 +466,46 @@
       'a11y.language': '语言',
       'tab.games': '游戏',
       'tab.signer': 'IPA 签名',
+      'tab.admin': '管理',
       'games.heading': '可用游戏',
       'games.loading': '正在查找最新的已签名版本…',
       'games.ready': '可直接在 iPhone 上安装，或下载 IPA 后使用任意 OTA 工具安装。',
       'games.none': '尚未发布任何已签名版本。',
-      'games.pending': '该游戏还没有已签名的版本。',
-      'games.unreachable': '无法获取版本列表，请直接打开安装页面。',
-      'games.openInstallPage': '直接打开安装页面',
+      'games.unreachable': '无法获取版本列表，请稍后重试。',
       'game.signed': '已签名',
       'game.install': '在 iPhone 上安装',
       'game.download': '下载 IPA',
       'game.installPage': '安装页面',
-      'game.blurb': '一款地牢爬行类 Roguelike 游戏，可签名并在 iPhone 上安装。',
       'signer.openNew': '在新标签页打开',
-      'signer.note': '签名工具通过 GitHub Actions 在 macOS 运行器上执行。多名用户可以同时签名，每个请求都有独立的运行和独立的发布版本。',
-      'footer.hosted': '托管于 Cloudflare R2'
+      'admin.heading': '管理',
+      'admin.password': '密码',
+      'admin.signIn': '登录',
+      'admin.signOut': '退出登录',
+      'admin.refresh': '刷新',
+      'admin.filterRequests': '待审核请求',
+      'admin.filterAll': '全部版本',
+      'admin.loginFailed': '密码错误。',
+      'admin.loginError': '登录失败。',
+      'admin.loading': '加载中…',
+      'admin.emptyRequests': '没有待审核的版本。',
+      'admin.emptyAll': '还没有签过任何版本。',
+      'admin.requested': '申请上游戏页',
+      'admin.notRequested': '未申请',
+      'admin.dylibYes': '含 dylib',
+      'admin.dylibNo': '无 dylib',
+      'admin.dylibUnknown': 'dylib 未知',
+      'admin.published': '已发布',
+      'admin.approve': '通过',
+      'admin.reject': '拒绝',
+      'admin.unpublish': '取消发布',
+      'admin.confirmReject': '拒绝这个版本？它的所有文件都会被删除以释放空间。',
+      'admin.nameLabel': '游戏页显示名称',
+      'admin.signedAt': '签名时间',
+      'admin.by': '提交者',
+      'admin.approved': '版本已通过。',
+      'admin.rejected': '版本已拒绝并删除。',
+      'admin.unpublished': '版本已从游戏页移除。',
+      'admin.failed': '操作失败。'
     }
   };
 
@@ -424,11 +566,8 @@
     applyI18n();
     syncLangUi();
     renderGames();
+    renderBuilds();
     if (noteKey) setNote(noteKey);
-    else {
-      // The note is not in a known state yet - keep the static translation.
-      gamesNote.textContent = t('games.loading');
-    }
     // keep the embedded signer in the same language
     document.getElementById('signerOpen').href = SIGNER_URL + '?lang=' + encodeURIComponent(code);
     if (fromFrame) return;
@@ -498,6 +637,7 @@
       try { history.replaceState(null, '', '#' + name); } catch (e) { /* ignore */ }
     }
     if (name === 'games') refreshGames();
+    if (name === 'admin') refreshBuilds();
     if (name === 'signer') {
       // The frame is lazy-loaded; make sure it starts loading when the tab
       // is actually shown.
@@ -530,12 +670,7 @@
   /* ----------------------------------------------------------------- games */
   var gamesNote = document.getElementById('gamesNote');
   var gameList = document.getElementById('gameList');
-  var lastBuilds = {};
-
-  // Each entry becomes a card in the Games tab. Add more games here.
-  var GAMES = [
-    { id: 'korridor', name: 'KORRIDOR', initials: 'K', blurbKey: 'game.blurb', prefix: 'signed/' }
-  ];
+  var lastGames = [];
 
   function fmtSize(bytes) {
     if (!bytes && bytes !== 0) return '';
@@ -555,141 +690,325 @@
 
   function renderGames() {
     gameList.innerHTML = '';
-    GAMES.forEach(function (game) {
-      var build = lastBuilds[game.id];
+    if (!lastGames.length) {
+      setNote('games.none');
+      return;
+    }
+    lastGames.forEach(function (game) {
       var card = document.createElement('div');
       card.className = 'card';
 
       var top = document.createElement('div');
       top.className = 'card-top';
       top.innerHTML =
-        '<div class="art" aria-hidden="true">' + game.initials + '</div>' +
-        '<div><h3>' + game.name + '</h3>' +
-        '<div class="meta"></div></div>';
-      top.querySelector('.meta').textContent = t(game.blurbKey);
+        '<div class="art" aria-hidden="true">K</div>' +
+        '<div><h3></h3><div class="meta"></div></div>';
+      top.querySelector('h3').textContent = game.name || 'KORRIDOR';
+      top.querySelector('.meta').textContent =
+        (game.version ? game.version : '') + (game.size ? ' · ' + fmtSize(game.size) : '');
       card.appendChild(top);
 
-      if (build) {
-        var badge = document.createElement('div');
-        var pill = document.createElement('span');
-        pill.className = 'pill';
-        pill.textContent = t('game.signed');
-        badge.appendChild(pill);
-        var meta = document.createElement('span');
-        meta.className = 'meta';
-        meta.textContent = ' ' + build.version + (build.size ? ' · ' + fmtSize(build.size) : '');
-        badge.appendChild(meta);
-        card.appendChild(badge);
+      var badge = document.createElement('div');
+      var pill = document.createElement('span');
+      pill.className = 'pill';
+      pill.textContent = t('game.signed');
+      badge.appendChild(pill);
+      card.appendChild(badge);
 
-        var actions = document.createElement('div');
-        actions.className = 'actions';
+      var actions = document.createElement('div');
+      actions.className = 'actions';
 
+      if (game.manifestUrl) {
         var install = document.createElement('a');
         install.className = 'btn btn-primary';
-        install.href = 'itms-services://?action=download-manifest&url=' + encodeURIComponent(build.manifestUrl);
+        install.href = 'itms-services://?action=download-manifest&url=' + encodeURIComponent(game.manifestUrl);
         install.textContent = t('game.install');
         actions.appendChild(install);
+      }
 
+      if (game.ipaUrl) {
         var dl = document.createElement('a');
         dl.className = 'btn btn-ghost';
-        dl.href = build.ipaUrl;
+        dl.href = game.ipaUrl;
         dl.setAttribute('download', '');
         dl.textContent = t('game.download');
         actions.appendChild(dl);
+      }
 
+      if (game.pageUrl) {
         var page = document.createElement('a');
         page.className = 'btn btn-ghost';
-        page.href = build.pageUrl;
+        page.href = game.pageUrl;
         page.target = '_blank';
         page.rel = 'noopener';
         page.textContent = t('game.installPage');
         actions.appendChild(page);
-
-        card.appendChild(actions);
-      } else {
-        var pending = document.createElement('div');
-        pending.className = 'note';
-        pending.textContent = t('games.pending');
-        card.appendChild(pending);
       }
 
+      card.appendChild(actions);
       gameList.appendChild(card);
     });
   }
 
   function refreshGames() {
-    renderGames();
-    fetch(API_BASE + '/r2/list?prefix=signed/&limit=1000', { cache: 'no-store' })
+    fetch(API_BASE + '/games', { cache: 'no-store' })
       .then(function (r) { return r.json(); })
       .then(function (data) {
-        var objects = (data && data.objects) || [];
-        if (!objects.length) {
-          setNote('games.none');
-          return;
-        }
-        // Group the objects by their publish folder and keep the newest one.
-        var folders = {};
-        objects.forEach(function (obj) {
-          var parts = String(obj.key).split('/');
-          if (parts.length < 3) return;
-          var folder = parts[0] + '/' + parts[1];
-          var file = parts.slice(2).join('/');
-          if (!folders[folder]) folders[folder] = { folder: folder, files: {}, uploaded: 0 };
-          folders[folder].files[file] = obj;
-          var when = Date.parse(obj.uploaded || '') || 0;
-          if (when > folders[folder].uploaded) folders[folder].uploaded = when;
-        });
-
-        GAMES.forEach(function (game) {
-          var candidates = Object.keys(folders).filter(function (f) {
-            return f.indexOf(game.prefix) === 0;
-          });
-          if (!candidates.length) return;
-          candidates.sort(function (a, b) { return folders[b].uploaded - folders[a].uploaded; });
-          var pick = folders[candidates[0]];
-
-          var manifest = pick.files['manifest.plist'];
-          var page = pick.files['index.html'];
-          var ipa = null;
-          Object.keys(pick.files).forEach(function (f) {
-            if (/\.ipa$/i.test(f)) ipa = pick.files[f];
-          });
-          if (!manifest || !ipa) return;
-
-          var root = base();
-          var m = String(manifest.key).match(/^signed\/([^/]+)\/manifest\.plist$/);
-          // The folder is "<version>-<build>-<tag>"; drop the per-request tag.
-          var label = m ? m[1].replace(/-q[A-Za-z0-9._-]+$/, '') : 'build';
-          lastBuilds[game.id] = {
-            version: label,
-            size: ipa.size,
-            manifestUrl: root + '/' + manifest.key,
-            ipaUrl: root + '/' + ipa.key,
-            pageUrl: page ? root + '/' + page.key : root + '/' + manifest.key
-          };
-        });
-
+        lastGames = (data && data.games) || [];
         renderGames();
-        setNote('games.ready');
+        setNote(lastGames.length ? 'games.ready' : 'games.none');
       })
       .catch(function () {
-        gamesNote.innerHTML = '';
-        gamesNote.appendChild(document.createTextNode(t('games.unreachable') + ' '));
-        var a = document.createElement('a');
-        a.href = base() + '/signed/0.0.11-0/index.html';
-        a.target = '_blank';
-        a.rel = 'noopener';
-        a.textContent = t('games.openInstallPage');
-        gamesNote.appendChild(a);
-        noteKey = null;
+        lastGames = [];
+        renderGames();
+        setNote('games.unreachable');
       });
   }
 
-  function base() {
-    // When the hub is served from the R2 public URL, use that as the origin
-    // so the links keep working if the bucket moves to another domain.
-    return (location.origin && location.origin !== 'null') ? location.origin : PUBLIC_BASE;
+  /* ----------------------------------------------------------------- admin */
+  var adminLogin = document.getElementById('adminLogin');
+  var adminPanel = document.getElementById('adminPanel');
+  var adminError = document.getElementById('adminError');
+  var adminBuilds = document.getElementById('adminBuilds');
+  var adminPassword = document.getElementById('adminPassword');
+  var adminToken = null;
+  var adminFilter = 'requests';
+  var adminRows = [];
+
+  try { adminToken = sessionStorage.getItem(TOKEN_KEY); } catch (e) { adminToken = null; }
+
+  function toast(message) {
+    var el = document.getElementById('toast');
+    el.textContent = message;
+    el.classList.add('show');
+    setTimeout(function () { el.classList.remove('show'); }, 3200);
   }
+
+  function api(path, options) {
+    var opts = options || {};
+    var headers = { 'Content-Type': 'application/json' };
+    if (opts.token) headers.Authorization = 'Bearer ' + opts.token;
+    return fetch(API_BASE + path, {
+      method: opts.method || 'GET',
+      headers: headers,
+      body: opts.body ? JSON.stringify(opts.body) : undefined
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok) {
+          var err = new Error(data.error || ('HTTP ' + res.status));
+          err.status = res.status;
+          throw err;
+        }
+        return data;
+      });
+    });
+  }
+
+  function setAdminSignedIn(signedIn) {
+    adminLogin.classList.toggle('hidden', signedIn);
+    adminPanel.classList.toggle('hidden', !signedIn);
+    if (!signedIn) {
+      adminPassword.value = '';
+      adminRows = [];
+      adminBuilds.innerHTML = '';
+    }
+  }
+
+  function signIn() {
+    adminError.textContent = '';
+    var password = adminPassword.value;
+    if (!password) return;
+    api('/admin/login', { method: 'POST', body: { password: password } })
+      .then(function (data) {
+        adminToken = data.token;
+        try { sessionStorage.setItem(TOKEN_KEY, adminToken); } catch (e) { /* ignore */ }
+        setAdminSignedIn(true);
+        refreshBuilds();
+      })
+      .catch(function () {
+        adminError.textContent = t('admin.loginFailed');
+        adminPassword.select();
+      });
+  }
+
+  function signOut() {
+    adminToken = null;
+    try { sessionStorage.removeItem(TOKEN_KEY); } catch (e) { /* ignore */ }
+    setAdminSignedIn(false);
+  }
+
+  function buildFlags(build) {
+    var flags = document.createElement('div');
+    flags.className = 'flags';
+
+    var request = document.createElement('span');
+    request.className = 'flag-pill' + (build.requested ? ' request' : '');
+    request.textContent = build.requested ? t('admin.requested') : t('admin.notRequested');
+    flags.appendChild(request);
+
+    var dylib = document.createElement('span');
+    dylib.className = 'flag-pill dylib';
+    if (build.hasDylib === true) dylib.textContent = t('admin.dylibYes');
+    else if (build.hasDylib === false) dylib.textContent = t('admin.dylibNo');
+    else dylib.textContent = t('admin.dylibUnknown');
+    flags.appendChild(dylib);
+
+    if (build.published) {
+      var live = document.createElement('span');
+      live.className = 'flag-pill live';
+      live.textContent = t('admin.published');
+      flags.appendChild(live);
+    }
+
+    return flags;
+  }
+
+  function renderBuilds() {
+    adminBuilds.innerHTML = '';
+    var rows = adminRows;
+    if (adminFilter === 'requests') {
+      rows = rows.filter(function (b) { return b.requested; });
+    }
+    if (!rows.length) {
+      var empty = document.createElement('p');
+      empty.className = 'note';
+      empty.textContent = t(adminFilter === 'requests' ? 'admin.emptyRequests' : 'admin.emptyAll');
+      adminBuilds.appendChild(empty);
+      return;
+    }
+
+    rows.forEach(function (build) {
+      var row = document.createElement('div');
+      row.className = 'build';
+
+      var head = document.createElement('div');
+      head.className = 'build-head';
+
+      var left = document.createElement('div');
+      var title = document.createElement('div');
+      title.className = 'build-title';
+      var name = document.createElement('span');
+      name.textContent = build.name || build.id;
+      title.appendChild(name);
+      var version = document.createElement('span');
+      version.className = 'build-version';
+      version.textContent = (build.version || '') + (build.buildNumber ? ' (' + build.buildNumber + ')' : '');
+      title.appendChild(version);
+      left.appendChild(title);
+
+      var meta = document.createElement('div');
+      meta.className = 'build-meta';
+      var bits = [];
+      if (build.requester) bits.push(t('admin.by') + ' ' + build.requester);
+      if (build.size) bits.push(fmtSize(build.size));
+      if (build.signedAt) bits.push(t('admin.signedAt') + ' ' + new Date(build.signedAt).toLocaleString());
+      meta.textContent = bits.join(' · ');
+      left.appendChild(meta);
+      head.appendChild(left);
+      head.appendChild(buildFlags(build));
+      row.appendChild(head);
+
+      var actions = document.createElement('div');
+      actions.className = 'build-actions';
+
+      if (build.requested) {
+        var input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'build-name-input';
+        input.value = build.publishedName || build.name || build.id;
+        input.setAttribute('aria-label', t('admin.nameLabel'));
+        actions.appendChild(input);
+
+        if (build.published) {
+          var unpublish = document.createElement('button');
+          unpublish.type = 'button';
+          unpublish.className = 'btn btn-ghost';
+          unpublish.textContent = t('admin.unpublish');
+          unpublish.addEventListener('click', function () {
+            review(build.id, 'unpublish', '');
+          });
+          actions.appendChild(unpublish);
+        } else {
+          var approve = document.createElement('button');
+          approve.type = 'button';
+          approve.className = 'btn btn-ok';
+          approve.textContent = t('admin.approve');
+          approve.addEventListener('click', function () {
+            review(build.id, 'approve', input.value.trim());
+          });
+          actions.appendChild(approve);
+        }
+
+        var reject = document.createElement('button');
+        reject.type = 'button';
+        reject.className = 'btn btn-bad';
+        reject.textContent = t('admin.reject');
+        reject.addEventListener('click', function () {
+          if (!confirm(t('admin.confirmReject'))) return;
+          review(build.id, 'reject', '');
+        });
+        actions.appendChild(reject);
+      } else {
+        var muted = document.createElement('span');
+        muted.className = 'build-muted';
+        muted.textContent = t('admin.notRequested');
+        actions.appendChild(muted);
+      }
+
+      row.appendChild(actions);
+      adminBuilds.appendChild(row);
+    });
+  }
+
+  function review(id, decision, name) {
+    api('/admin/review', { method: 'POST', token: adminToken, body: { id: id, decision: decision, name: name } })
+      .then(function () {
+        if (decision === 'approve') toast(t('admin.approved'));
+        else if (decision === 'reject') toast(t('admin.rejected'));
+        else toast(t('admin.unpublished'));
+        refreshBuilds();
+        refreshGames();
+      })
+      .catch(function () {
+        toast(t('admin.failed'));
+      });
+  }
+
+  function refreshBuilds() {
+    if (!adminToken) return;
+    adminBuilds.innerHTML = '<p class="note">' + t('admin.loading') + '</p>';
+    api('/admin/builds', { token: adminToken })
+      .then(function (data) {
+        adminRows = (data && data.builds) || [];
+        renderBuilds();
+      })
+      .catch(function (err) {
+        if (err.status === 401) {
+          signOut();
+          return;
+        }
+        adminBuilds.innerHTML = '<p class="note">' + t('admin.failed') + '</p>';
+      });
+  }
+
+  document.getElementById('adminLoginBtn').addEventListener('click', signIn);
+  adminPassword.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') signIn();
+  });
+  document.getElementById('adminLogout').addEventListener('click', signOut);
+  document.getElementById('adminRefresh').addEventListener('click', function () {
+    refreshBuilds();
+    refreshGames();
+  });
+  document.querySelectorAll('.segmented button').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      adminFilter = btn.dataset.filter;
+      document.querySelectorAll('.segmented button').forEach(function (other) {
+        other.setAttribute('aria-pressed', other === btn ? 'true' : 'false');
+      });
+      renderBuilds();
+    });
+  });
 
   /* ------------------------------------------------------------------ init */
   applyI18n();
@@ -701,6 +1020,8 @@
     signerFrame.src = SIGNER_URL + '?lang=' + encodeURIComponent(lang);
   }
   document.getElementById('signerOpen').href = SIGNER_URL + '?lang=' + encodeURIComponent(lang);
+
+  setAdminSignedIn(!!adminToken);
 
   var initial = (location.hash || '').replace('#', '');
   selectTab(initial || 'games', false);
