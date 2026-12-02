@@ -46,14 +46,11 @@ fi
 APP_PATH=$(find Payload -name "*.app" -maxdepth 2 | head -1)
 BINARY=$(basename "$APP_PATH" .app)
 
-# Install certificate (already downloaded to /tmp/cert.p12 by workflow)
-security delete-keychain build.keychain 2>/dev/null || true
-security create-keychain -p "" build.keychain
-security default-keychain -s build.keychain
-security unlock-keychain -p "" build.keychain
-security set-keychain-settings -lut 21600 build.keychain
-security import /tmp/cert.p12 -k build.keychain -P "$IOS_P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security -A
-security find-identity -v build.keychain
+# Install certificate (already downloaded to /tmp/cert.p12 by workflow).
+# scripts/install-cert.sh splits the p12 with OpenSSL because macOS security
+# import rejects it with a bogus "MAC verification failed (wrong password?)".
+CERT_INSTALLER="\${CERT_INSTALLER:-scripts/install-cert.sh}"
+bash "$CERT_INSTALLER" /tmp/cert.p12 "$IOS_P12_PASSWORD" build.keychain
 
 # Install provisioning profile (already downloaded to /tmp/profile.mobileprovision by workflow)
 mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles

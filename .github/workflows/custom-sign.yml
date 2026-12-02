@@ -112,12 +112,7 @@ jobs:
           echo "Profile Expiry:  $(plutil -extract ExpirationDate raw -o - /tmp/profile.plist)"
 
           # --- p12 import into a throwaway keychain ------------------------
-          security create-keychain -p "" certcheck.keychain
-          security unlock-keychain -p "" certcheck.keychain
-          security import /tmp/cert.p12 -k certcheck.keychain -P "$P12_PASSWORD" \
-            -T /usr/bin/codesign -T /usr/bin/security -A
-          echo "--- Identities ---"
-          security find-identity -v certcheck.keychain
+          bash scripts/install-cert.sh /tmp/cert.p12 "$P12_PASSWORD" certcheck.keychain
           security delete-keychain certcheck.keychain
 
           echo "Certificate and provisioning profile are valid."
@@ -229,6 +224,7 @@ jobs:
         env:
           SIGNING_SCRIPT: ${{ inputs.signing_script_b64 }}
           IOS_P12_PASSWORD: ${{ env.P12_PASSWORD }}
+          CERT_INSTALLER: ${{ github.workspace }}/scripts/install-cert.sh
         run: |
           set -euo pipefail
           echo "$SIGNING_SCRIPT" | base64 -d > /tmp/sign.sh
