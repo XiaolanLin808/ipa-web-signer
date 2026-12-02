@@ -95,6 +95,8 @@
   }
   nav[role="tablist"] button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .tab-ico { font-size: 1.05em; line-height: 1; }
+  /* the short name of the signer tab is only used on a narrow phone */
+  .tab-short { display: none; }
 
   /* ---------- language picker (flags) ---------- */
   .lang { position: relative; order: 3; }
@@ -287,6 +289,21 @@
   }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
+  /* ---------- touch devices (phones and tablets) ----------
+     On a touch screen every control has to be big enough to hit with a
+     finger, and the text fields need 16 pixels so iOS does not zoom in
+     when they are focused. */
+  @media (pointer: coarse) {
+    .lang-btn { min-height: 44px; padding: 8px 12px; }
+    .lang-menu button { min-height: 44px; }
+    nav[role="tablist"] button { min-height: 44px; }
+    .btn { min-height: 44px; }
+    .segmented button { min-height: 44px; }
+    .build-actions .btn { min-height: 44px; padding: 10px 13px; }
+    .build-name-input, .admin-login input { min-height: 44px; font-size: 16px; }
+    .embed-bar .btn { min-height: 40px; }
+  }
+
   /* ---------- small screens (phones) ---------- */
   @media (max-width: 640px) {
     .bar { padding: 12px 14px 10px; gap: 10px; }
@@ -365,6 +382,15 @@
 
     footer { padding: 18px 14px 28px; }
   }
+
+  /* ---------- very narrow phones ---------- */
+  @media (max-width: 380px) {
+    /* "IPA Signer" does not fit in a third of the bar, so the tab gets the
+       short name there. */
+    .tab-long { display: none; }
+    .tab-short { display: inline; }
+    nav[role="tablist"] button { padding: 11px 2px; font-size: .8rem; gap: 4px; }
+  }
 </style>
 </head>
 <body>
@@ -401,7 +427,9 @@
         <span class="tab-ico" aria-hidden="true">&#127918;</span> <span data-i18n="tab.games">Games</span>
       </button>
       <button role="tab" id="tab-signer" aria-controls="panel-signer" aria-selected="false" data-tab="signer" tabindex="-1">
-        <span class="tab-ico" aria-hidden="true">&#128295;</span> <span data-i18n="tab.signer">IPA Signer</span>
+        <span class="tab-ico" aria-hidden="true">&#128295;</span>
+        <span class="tab-long" data-i18n="tab.signer">IPA Signer</span>
+        <span class="tab-short" data-i18n="tab.signerShort">Signer</span>
       </button>
       <button role="tab" id="tab-admin" aria-controls="panel-admin" aria-selected="false" data-tab="admin" tabindex="-1">
         <span class="tab-ico" aria-hidden="true">&#128273;</span> <span data-i18n="tab.admin">Admin</span>
@@ -490,6 +518,7 @@
       'a11y.language': 'Language',
       'tab.games': 'Games',
       'tab.signer': 'IPA Signer',
+      'tab.signerShort': 'Signer',
       'tab.admin': 'Admin',
       'games.heading': 'Available games',
       'games.loading': 'Looking for the latest signed build…',
@@ -537,6 +566,7 @@
       'a11y.language': '语言',
       'tab.games': '游戏',
       'tab.signer': 'IPA 签名',
+      'tab.signerShort': '签名',
       'tab.admin': '管理',
       'games.heading': '可用游戏',
       'games.loading': '正在查找最新的已签名版本…',
