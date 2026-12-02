@@ -83,14 +83,13 @@ aws s3 cp "$INPUT_IPA" "s3://${R2_BUCKET}/${IPA_OBJECT}" \
   --cache-control 'public,max-age=31536000,immutable'
 
 # --- object URLs ------------------------------------------------------------
-# R2_PUBLIC_BASE_URL points at the signer worker's R2 proxy. When it is set we
+# R2_PUBLIC_BASE_URL points at the bucket's public r2.dev URL. When it is set we
 # use it for the published links so they never expire (presigned URLs are only
 # valid for PRESIGN_EXPIRES seconds).
 object_url() {
   local key="$1"
   if [[ -n "${R2_PUBLIC_BASE_URL:-}" ]]; then
-    printf '%s/api/r2/object?key=%s' "${R2_PUBLIC_BASE_URL%/}" \
-      "$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$key")"
+    printf '%s/%s' "${R2_PUBLIC_BASE_URL%/}" "$key"
   else
     aws s3 presign "s3://${R2_BUCKET}/${key}" \
       --endpoint-url "$ENDPOINT" --expires-in "$PRESIGN_EXPIRES"

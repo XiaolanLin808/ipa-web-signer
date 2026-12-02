@@ -70,7 +70,7 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       # ---------------------------------------------------------------------
       # Certificate + provisioning profile first.
@@ -320,9 +320,9 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          # The worker's R2 proxy serves the published objects over a stable URL
-          # that never expires (presigned URLs are only valid for a week).
-          R2_PUBLIC_BASE_URL: https://korridor-ipa-signer-api.xiaolanlin808.workers.dev
+          # The bucket's public r2.dev URL. Published links never expire and do
+          # not have to be proxied through the worker.
+          R2_PUBLIC_BASE_URL: https://pub-a389a0d7145848308400196fc87d192d.r2.dev
         run: |
           set -euo pipefail
           bash scripts/upload-to-r2.sh "$OUTPUT_PATH"
@@ -332,7 +332,7 @@ jobs:
 
       - name: Upload signed IPA as artifact (fallback)
         if: env.CERT_CHECK_ONLY != 'true' && env.UPLOAD_TO_R2 != 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: signed-ipa
           path: ${{ env.OUTPUT_PATH }}
