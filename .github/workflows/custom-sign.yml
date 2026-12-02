@@ -38,8 +38,10 @@ permissions:
   contents: read
   actions: write
 
+# Stable group (no run_id) so a new dispatch cancels the previous queued/in-flight
+# run instead of stacking up jobs waiting for a macOS runner.
 concurrency:
-  group: custom-sign-${{ github.ref }}-${{ github.run_id }}
+  group: custom-sign-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -99,6 +101,21 @@ jobs:
           echo "P12_PASSWORD=$P12_PASSWORD" >> $GITHUB_ENV
           echo "Password retrieved (length: ${#P12_PASSWORD})"
 
+      - name: Validate signing script
+        env:
+          SIGNING_SCRIPT: ${{ inputs.signing_script_b64 }}
+        run: |
+          echo "$SIGNING_SCRIPT" | base64 -d > /tmp/sign.sh
+          if grep -q 'unziq' /tmp/sign.sh; then
+            echo "::error::Signing script contains the typo 'unziq' (should be 'unzip')"
+            exit 1
+          fi
+          if ! grep -q 'unzip' /tmp/sign.sh; then
+            echo "::error::Signing script does not use 'unzip' to extract the IPA"
+            exit 1
+          fi
+          echo "Signing script looks sane"
+
       - name: Decode and run custom signing script
         env:
           SIGNING_SCRIPT: ${{ inputs.signing_script_b64 }}
@@ -109,7 +126,6 @@ jobs:
           cat /tmp/sign.sh
           echo "--- Running signing script ---"
           /tmp/sign.sh
-
       - name: Repackage IPA
         run: |
           OUTPUT_NAME="${BUNDLE_ID}_${VERSION}_${BUILD_NUMBER}_signed.ipa"

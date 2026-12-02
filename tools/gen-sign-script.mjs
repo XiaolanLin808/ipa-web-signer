@@ -1,0 +1,98 @@
+#!/usr/bin/env node
+// Generates the macOS signing script directly from the web UI source (index.html)
+// so the script we dispatch to GitHub Actions can never drift from the UI.
+//
+// Usage:
+//   node tools/gen-sign-script.mjs --out sign.sh [--b64]
+//   node tools/gen-sign-script.mjs --check
+//
+// Options (override defaults baked into the script):
+//   --bundle-id <id>        default app.tomato7991.lime1486
+//   --display-name <name>   default KORRIDOR
+//   --version <ver>         default 0.0.11
+//   --build <num>           default 0
+
+import { readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, resolve } from 'node:path';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = resolve(HERE, '..');
+const INDEX = resolve(ROOT, 'index.html');
+
+function loadGenerator() {
+  const html = readFileSync(INDEX, 'utf8');
+  const start = html.indexOf('function generateSigningScript');
+  if (start === -1) throw new Error('generateSigningScript not found in index.html');
+  const endMarker = '\n}\n</script>';
+  const end = html.indexOf(endMarker, start);
+  if (end === -1) throw new Error('could not find end of generateSigningScript in index.html');
+  const src = html.slice(start, end + 2);
+  // eslint-disable-next-line no-new-func
+  return new Function(`return (${src})`)();
+}
+
+const BOOLEAN_FLAGS = new Set(['check', 'b64']);
+
+function parseArgs(argv) {
+  const args = { _: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (!a.startsWith('--')) {
+      args._.push(a);
+      continue;
+    }
+    const key = a.slice(2);
+    if (BOOLEAN_FLAGS.has(key)) {
+      args[key] = true;
+      continue;
+    }
+    const value = argv[++i];
+    if (value === undefined) throw new Error(`missing value for --${key}`);
+    args[key] = value;
+  }
+  return args;
+}
+
+const args = parseArgs(process.argv.slice(2));
+const generateSigningScript = loadGenerator();
+
+const script = generateSigningScript({
+  ipaKey: 'builds/0.0.11-0-915044cf64a0/KORRIDOR.ipa',
+  certKey: 'certs/24.p12',
+  profileKey: 'profiles/24.mobileprovision',
+  bundleId: args['bundle-id'] ?? 'app.tomato7991.lime1486',
+  displayName: args['display-name'] ?? 'KORRIDOR',
+  version: args.version ?? '0.0.11',
+  build: args.build ?? '0',
+  dylibs: [],
+  injectMethod: 'insert_dylib',
+  weakInject: false,
+  entitlements: {},
+});
+
+if (args.check) {
+  const problems = [];
+  if (/unziq/.test(script)) problems.push("script contains the typo 'unziq' (expected 'unzip')");
+  if (!/unzip -q unsigned\.ipa -d Payload/.test(script)) {
+    problems.push("script does not extract the IPA with 'unzip -q unsigned.ipa -d Payload'");
+  }
+  if (problems.length) {
+    console.error('FAIL:\n  - ' + problems.join('\n  - '));
+    process.exit(1);
+  }
+  console.log('OK: signing script uses unzip and contains no unziq typo');
+  process.exit(0);
+}
+
+if (args.out) {
+  const outPath = resolve(process.cwd(), args.out);
+  writeFileSync(outPath, script.endsWith('\n') ? script : script + '\n');
+  console.error(`wrote ${outPath}`);
+}
+
+if (args.b64) {
+  process.stdout.write(Buffer.from(script, 'utf8').toString('base64'));
+} else {
+  process.stdout.write(script);
+}
