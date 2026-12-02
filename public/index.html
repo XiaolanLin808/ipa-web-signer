@@ -101,11 +101,8 @@ echo "Signing with identity: $SIGN_IDENTITY"
 # The signature's entitlements must match the embedded provisioning profile,
 # so reuse the profile's entitlements (codesign cannot read /dev/null here).
 plutil -extract Entitlements xml1 -o /tmp/entitlements.plist /tmp/profile.plist
+echo "Signing $APP_PATH ..."
 codesign --force --sign "$SIGN_IDENTITY" --entitlements /tmp/entitlements.plist --timestamp=none "$APP_PATH"
-
-# Verify signature
-codesign --verify --deep --strict --verbose=2 "$APP_PATH"
-
 echo "=== Signing Complete ==="
 `;
 }

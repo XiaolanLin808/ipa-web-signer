@@ -254,6 +254,7 @@ jobs:
         if: env.CERT_CHECK_ONLY != 'true'
         run: |
           set -euo pipefail
+          echo "Verifying signature of $APP_PATH ..."
           codesign --verify --deep --strict --verbose=2 "$APP_PATH"
           echo "Signature verification passed"
 
