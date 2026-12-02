@@ -29,12 +29,13 @@ export default {
     try {
       // R2 Presigned URLs
       if (path.startsWith('/api/r2/')) {
-        return handleR2(request, env, path, corsHeaders);
+        // await is required: otherwise a rejection inside handleR2 escapes this try/catch
+        return await handleR2(request, env, path, corsHeaders);
       }
 
       // GitHub API Proxy
       if (path.startsWith('/api/github/')) {
-        return handleGitHub(request, env, path, corsHeaders);
+        return await handleGitHub(request, env, path, corsHeaders);
       }
 
       // Health check
@@ -94,6 +95,48 @@ async function handleR2(request, env, path, corsHeaders) {
     return jsonResponse({ success: true }, corsHeaders);
   }
 
+  // GET /api/r2/object?key=... - stream an object through the R2 binding.
+  // Used as a download fallback when S3 presigning is unavailable.
+  if (action === 'object' && request.method === 'GET') {
+    const key = url.searchParams.get('key');
+    if (!key) {
+      return jsonResponse({ error: 'key parameter required' }, { status: 400, headers: corsHeaders });
+    }
+    const range = request.headers.get('Range');
+    const object = await bucket.get(key, range ? { range } : undefined);
+    if (!object) {
+      return jsonResponse({ error: 'Object not found', key }, { status: 404, headers: corsHeaders });
+    }
+    const headers = new Headers(corsHeaders);
+    headers.set('Content-Type', (object.httpMetadata && object.httpMetadata.contentType) || 'application/octet-stream');
+    headers.set('Accept-Ranges', 'bytes');
+    if (!range) headers.set('Content-Length', String(object.size));
+    headers.set('Cache-Control', 'no-cache');
+    if (object.httpMetadata && object.httpMetadata.contentDisposition) {
+      headers.set('Content-Disposition', object.httpMetadata.contentDisposition);
+    }
+    if (object.range) {
+      headers.set('Content-Range', object.range);
+      headers.set('Content-Length', String(object.range.size));
+    }
+    return new Response(object.body, { headers });
+  }
+
+  // POST /api/r2/upload?key=... - upload through the R2 binding.
+  if (action === 'upload' && request.method === 'POST') {
+    const key = url.searchParams.get('key');
+    if (!key) {
+      return jsonResponse({ error: 'key parameter required' }, { status: 400, headers: corsHeaders });
+    }
+    if (!request.body) {
+      return jsonResponse({ error: 'request body required' }, { status: 400, headers: corsHeaders });
+    }
+    await bucket.put(key, request.body, {
+      httpMetadata: { contentType: request.headers.get('Content-Type') || 'application/octet-stream' },
+    });
+    return jsonResponse({ success: true, key }, corsHeaders);
+  }
+
   return jsonResponse({ error: 'Invalid R2 action' }, { status: 400, headers: corsHeaders });
 }
 
@@ -139,7 +182,7 @@ async function handleGitHub(request, env, path, corsHeaders) {
     const resp = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/${workflow_id}/dispatches`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ ref: ref || 'main', inputs: inputs || {} }),
+      body: JSON.stringify({ ref: ref || 'master', inputs: inputs || {} }),
     });
 
     if (!resp.ok) {
@@ -219,7 +262,9 @@ async function createPresignedUrl(bucketName, key, action, expires, env) {
   const shortDate = dateStamp.slice(0, 8);
 
   const method = action === 'get' ? 'GET' : 'PUT';
-  const canonicalUri = `/${bucketName}/${encodeURIComponent(key)}`;
+  // SigV4 canonical URI: URI-encode each path segment but keep '/' unencoded.
+  // encodeURIComponent() on the whole key would produce %2F and break the signature.
+  const canonicalUri = `/${bucketName}/${key.split('/').map(encodeURIComponent).join('/')}`;
   const canonicalQueryString = `X-Amz-Algorithm=${algorithm}&X-Amz-Credential=${encodeURIComponent(`${accessKeyId}/${shortDate}/${region}/${service}/aws4_request`)}&X-Amz-Date=${dateStamp}&X-Amz-Expires=${expires}&X-Amz-SignedHeaders=host`;
   const canonicalHeaders = `host:${accountId}.r2.cloudflarestorage.com\n`;
   const signedHeaders = 'host';
@@ -250,11 +295,13 @@ async function listR2Objects(bucket, prefix, limit, cursor, env) {
 
   try {
     do {
-      const listResult = await bucket.list({
+      const listOpts = {
         prefix,
         limit: Math.min(1000, limit - returned),
-        cursor: currentCursor,
-      });
+      };
+      if (currentCursor) listOpts.cursor = currentCursor;
+
+      const listResult = await bucket.list(listOpts);
 
       for (const obj of listResult.objects) {
         objects.push({

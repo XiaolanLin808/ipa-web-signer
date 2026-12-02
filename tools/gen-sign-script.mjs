@@ -77,6 +77,9 @@ if (args.check) {
   if (!/unzip -q unsigned\.ipa -d Payload/.test(script)) {
     problems.push("script does not extract the IPA with 'unzip -q unsigned.ipa -d Payload'");
   }
+  if (!/PROFILE_BUNDLE_ID/.test(script)) {
+    problems.push("script does not derive the bundle id from the provisioning profile");
+  }
   if (problems.length) {
     console.error('FAIL:\n  - ' + problems.join('\n  - '));
     process.exit(1);
