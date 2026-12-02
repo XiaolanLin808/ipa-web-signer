@@ -76,21 +76,28 @@ IPA_URL=$(aws s3 presign "s3://${R2_BUCKET}/${IPA_OBJECT}" \
   --endpoint-url "$ENDPOINT" --expires-in "$PRESIGN_EXPIRES")
 
 MANIFEST_OBJECT="${OBJECT_PREFIX}/manifest.plist"
-python3 - "$IPA_URL" <<'PY'
-import os
+python3 - "$INPUT_IPA" "$IPA_URL" <<'PY'
 import plistlib
 import sys
+import zipfile
 from pathlib import Path
 
-ipa_url = sys.argv[1]
+ipa_path, ipa_url = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(ipa_path) as archive:
+    info_path = next(
+        name for name in archive.namelist()
+        if name.startswith("Payload/") and name.endswith(".app/Info.plist")
+    )
+    info = plistlib.loads(archive.read(info_path))
+
 manifest = {
     "items": [{
         "assets": [{"kind": "software-package", "url": ipa_url}],
         "metadata": {
-            "bundle-identifier": os.environ.get("BUNDLE_ID", ""),
-            "bundle-version": os.environ.get("BUILD_NUMBER", ""),
+            "bundle-identifier": str(info.get("CFBundleIdentifier", "")),
+            "bundle-version": str(info.get("CFBundleVersion", "")),
             "kind": "software",
-            "title": "KORRIDOR",
+            "title": str(info.get("CFBundleDisplayName") or info.get("CFBundleName") or "KORRIDOR"),
         },
     }]
 }
@@ -129,5 +136,11 @@ printf '%s\n' "$INSTALL_LINK" > artifacts/install-link.txt
 printf '%s\n' "$IPA_URL" > artifacts/ipa-url.txt
 printf '%s\n' "$IPA_OBJECT" > artifacts/ipa-object-name
 
+# Also publish a small install page that links to the manifest, and record its URL.
+PAGE_URL=$(aws s3 presign "s3://${R2_BUCKET}/${OBJECT_PREFIX}/index.html" \
+  --endpoint-url "$ENDPOINT" --expires-in "$PRESIGN_EXPIRES")
+printf '%s\n' "$PAGE_URL" > artifacts/install-page-url.txt
+
 echo "Uploaded signed IPA to s3://${R2_BUCKET}/${IPA_OBJECT}"
 echo "Install link: ${INSTALL_LINK}"
+echo "Install page: ${PAGE_URL}"
