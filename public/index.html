@@ -17,7 +17,7 @@ header .version{font-size:.8rem;color:var(--muted)}
 section{margin-bottom:24px}
 section h2{font-size:1.1rem;margin:0 0 12px}
 label{display:block;font-size:.9rem;margin-bottom:6px;color:var(--muted)}
-input[type=text],input[type=password],select,textarea{width:100%;padding:10px 12px;border:1px solid var(--input-border);border-radius:8px;background:var(--input-bg);color:var(--fg);font-size:.95rem;font-family:inherit}
+input[type=text],input[type=password],input[type=url],select,textarea{width:100%;padding:10px 12px;border:1px solid var(--input-border);border-radius:8px;background:var(--input-bg);color:var(--fg);font-size:.95rem;font-family:inherit}
 input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent)}
 textarea{min-height:80px;resize:vertical}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:10px 16px;border:none;border-radius:8px;font-size:.9rem;font-weight:600;cursor:pointer;transition:background .15s}
@@ -62,6 +62,12 @@ details[open]>summary{margin-bottom:12px}
 .progress.done .progress-bar{background:var(--success)}
 .progress.failed .progress-bar{background:var(--danger)}
 .progress-foot{font-size:.78rem;color:var(--muted);margin-top:8px}
+
+/* ---------- notices and hints ---------- */
+.notice{display:flex;gap:10px;align-items:flex-start;margin-top:14px;padding:10px 12px;border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:8px;background:var(--input-bg);font-size:.82rem;color:var(--muted)}
+.notice .notice-ico{flex:none;color:var(--accent);font-size:.95rem;line-height:1.45}
+.hint{margin-top:6px;font-size:.78rem;color:var(--muted)}
+.link-box{margin-top:14px;padding-top:14px;border-top:1px solid var(--border)}
 
 /* ---------- language picker ---------- */
 .lang{position:relative;display:inline-block}
@@ -114,6 +120,21 @@ details[open]>summary{margin-bottom:12px}
       <div class="progress-track"><div class="progress-bar" id="uploadProgressBar"></div></div>
       <div class="progress-foot" id="uploadProgressDetail"></div>
     </div>
+    <div class="notice">
+      <span class="notice-ico" aria-hidden="true">&#9888;</span>
+      <span id="uploadNoticeText">Keep this page open while the IPA uploads. You can switch to another tab, but do not close the page or the browser - the upload stops. If it stops, choose the same file again and it continues where it stopped.</span>
+    </div>
+    <div class="hint hidden" id="resumeHint">
+      <span id="resumeHintText">An unfinished upload was found.</span>
+      <span id="resumeHintDetail"></span>
+      <span id="resumeHintHint">Choose the same file to continue it.</span>
+    </div>
+    <details class="link-box" id="linkDetails">
+      <summary>Use a download link instead</summary>
+      <label>Direct download link</label>
+      <input type="url" id="ipaLinkInput" placeholder="https://example.com/app.ipa">
+      <div class="hint" id="linkHint">The signing server downloads the IPA from this link, so you can close this page as soon as the job starts. It is only used when no file was uploaded.</div>
+    </details>
   </div>
 </section>
 
@@ -244,13 +265,23 @@ var ZH={
   "Failed to load data": "加载数据失败",
   "Signing job started - request ": "签名任务已启动 - 请求号 ",
   "Upload failed: ": "上传失败：",
+  "Keep this page open while the IPA uploads. You can switch to another tab, but do not close the page or the browser - the upload stops. If it stops, choose the same file again and it continues where it stopped.": "上传时请保持此页面打开。可以切换到其他标签页，但请勿关闭页面或浏览器，否则上传会中断。如果中断，再次选择同一个文件即可从中断处继续。",
+  "An unfinished upload was found.": "发现一个未完成的上传。",
+  "Choose the same file to continue it.": "选择同一个文件即可继续上传。",
+  "Use a download link instead": "改用下载链接",
+  "Direct download link": "直接下载链接",
+  "The signing server downloads the IPA from this link, so you can close this page as soon as the job starts. It is only used when no file was uploaded.": "签名服务器会从这个链接下载 IPA，因此任务开始后即可关闭此页面。仅在没有上传文件时才会使用。",
+  "IPA will be downloaded by the signing server": "IPA 将由签名服务器下载",
+  "Resuming upload": "继续上传",
+  "Keep this page open until the upload is finished.": "上传完成前请保持此页面打开。",
   "<span class=\"badge signed\">✓ Completed</span>": "<span class=\"badge signed\">✓ 已完成</span>",
   "<span class=\"badge revoked\">✗ Failed</span>": "<span class=\"badge revoked\">✗ 失败</span>"
 };
 var PH={
   "e.g., com.example.app": "例如 com.example.app",
   "App name on home screen": "主屏幕上的应用名称",
-  "Who is signing this build?": "谁在签名这个版本？"
+  "Who is signing this build?": "谁在签名这个版本？",
+  "https://example.com/app.ipa": "例如 https://example.com/app.ipa"
 };
 var STATUS={queued:"排队中",in_progress:"进行中",waiting:"等待中",requested:"已请求",pending:"等待中",completed:"已完成"};
 var LANGS=[{code:'en',flag:'\u{1F1EC}\u{1F1E7}'},{code:'zh',flag:'\u{1F1E8}\u{1F1F3}'}];
@@ -325,6 +356,7 @@ function setLang(code){
   try{
     if(typeof renderJobs==='function')renderJobs();
     if(typeof renderUploadState==='function')renderUploadState();
+    if(typeof renderResumeHint==='function')renderResumeHint();
     if(typeof updateDylibSelect==='function')updateDylibSelect();
   }catch(e){console.error('i18n re-render failed:',e);}
   closeLangMenu();
@@ -367,6 +399,7 @@ const state={
   ipaFileName:"",
   ipaSize:0,
   uploadStatus:"idle",
+  uploadPhase:"uploading",
   dylibs:[],
   jobs:[]
 };
@@ -374,6 +407,8 @@ const state={
 const URL_BATCH=20;
 // How many parts are uploaded at the same time.
 const PART_CONCURRENCY=3;
+// How often a single part is retried before the whole upload is given up.
+const PART_RETRIES=4;
 
 async function r2Request(path,opts={}){
   const res=await fetch(CONFIG.workerUrl+path,{headers:{'Content-Type':'application/json'},...opts});
@@ -425,11 +460,52 @@ const progressBar=document.getElementById('uploadProgressBar');
 const progressPercent=document.getElementById('uploadProgressPercent');
 const progressLabel=document.getElementById('uploadProgressLabel');
 const progressDetail=document.getElementById('uploadProgressDetail');
+const resumeHint=document.getElementById('resumeHint');
+const resumeHintDetail=document.getElementById('resumeHintDetail');
+const linkInput=document.getElementById('ipaLinkInput');
+
+// The multipart upload is remembered in localStorage, so a reload or an
+// accidentally closed tab does not throw the uploaded parts away: picking
+// the same file again continues the upload where it stopped.
+const UPLOAD_SESSION_KEY='korridor.upload.session';
+
+function loadSession(){
+  try{
+    const raw=localStorage.getItem(UPLOAD_SESSION_KEY);
+    if(!raw)return null;
+    const session=JSON.parse(raw);
+    if(!session||!session.key||!session.uploadId)return null;
+    return session;
+  }catch(e){return null;}
+}
+function saveSession(session){
+  try{localStorage.setItem(UPLOAD_SESSION_KEY,JSON.stringify(session));}catch(e){}
+}
+function clearSession(){
+  try{localStorage.removeItem(UPLOAD_SESSION_KEY);}catch(e){}
+}
+function fileSignature(file){
+  return [file.name,file.size,file.lastModified].join('|');
+}
+function sleep(ms){
+  return new Promise(function(resolve){setTimeout(resolve,ms);});
+}
+function ipaLink(){
+  if(!linkInput)return '';
+  const value=(linkInput.value||'').trim();
+  return /^https?:\/\/.+/i.test(value)?value:'';
+}
 
 function renderUploadState(){
   const nameEl=document.getElementById('ipaFileName');
   const metaEl=document.getElementById('ipaFileMeta');
   if(!state.ipaFileName){
+    const link=ipaLink();
+    if(link){
+      nameEl.textContent=link.length>64?link.slice(0,61)+'...':link;
+      metaEl.textContent=t('IPA will be downloaded by the signing server');
+      return;
+    }
     nameEl.textContent=t('No IPA selected');
     metaEl.textContent=t('Choose an .ipa file to sign');
     return;
@@ -441,12 +517,29 @@ function renderUploadState(){
   else if(state.uploadStatus==='failed')metaEl.textContent=size+' • '+t('Upload failed');
   else metaEl.textContent=size;
 }
+function renderResumeHint(){
+  if(!resumeHint)return;
+  const session=loadSession();
+  if(!session){
+    resumeHint.classList.add('hidden');
+    return;
+  }
+  const partCount=Object.keys(session.parts||{}).length;
+  const partSize=session.partSize||(8*1024*1024);
+  let uploaded=session.uploaded;
+  if(typeof uploaded!=='number'){
+    uploaded=partCount*partSize;
+  }
+  const pct=session.size?Math.min(99,Math.round(uploaded/session.size*100)):0;
+  resumeHintDetail.textContent=' '+session.name+' ('+pct+'%).';
+  resumeHint.classList.remove('hidden');
+}
 function setProgress(percent,loaded,total){
   progressBox.classList.remove('hidden');
   progressBox.classList.remove('done','failed');
   progressBar.style.width=percent+'%';
   progressPercent.textContent=percent+'%';
-  progressLabel.textContent=t('Uploading');
+  progressLabel.textContent=state.uploadPhase==='resuming'?t('Resuming upload'):t('Uploading');
   progressDetail.textContent=formatBytes(loaded)+' / '+formatBytes(total);
 }
 function finishProgress(ok){
@@ -465,7 +558,9 @@ function xhrPut(url,blob,onProgress){
       if(xhr.status>=200&&xhr.status<300){
         resolve(xhr.getResponseHeader('ETag')||'');
       }else{
-        reject(new Error('Upload failed: HTTP '+xhr.status));
+        const error=new Error('Upload failed: HTTP '+xhr.status);
+        error.status=xhr.status;
+        reject(error);
       }
     };
     xhr.onerror=function(){reject(new Error('Upload failed: network error'));};
@@ -473,75 +568,157 @@ function xhrPut(url,blob,onProgress){
     xhr.send(blob);
   });
 }
-async function uploadIpa(file,onProgress){
-  const key='builds/u'+Date.now().toString(36)+'-'+file.name;
-  const initQuery=new URLSearchParams({
-    key:key,
-    size:String(file.size),
-    contentType:file.type||'application/octet-stream'
-  });
-  const initRes=await fetch(`${CONFIG.workerUrl}/r2/multipart/init?${initQuery.toString()}`,{method:'POST'});
-  if(!initRes.ok)throw new Error(t('Upload failed: ')+initRes.status);
-  const init=await initRes.json();
-  if(!init.uploadId)throw new Error(t('Upload failed: ')+'no upload id');
+async function uploadIpa(file,onProgress,isRetry){
+  const signature=fileSignature(file);
+  const saved=loadSession();
+  const resumable=!!(saved&&saved.signature===signature&&saved.uploadId&&saved.key);
 
-  const partSize=init.partSize||(8*1024*1024);
-  const partCount=Math.max(1,Math.ceil(file.size/partSize));
-  const uploadId=init.uploadId;
-
+  let key;
+  let uploadId;
+  let partSize;
+  let partCount;
   const urlMap=new Map();
-  (init.urls||[]).forEach(u=>urlMap.set(u.partNumber,u.url));
-  let nextFrom=1;
-  (init.urls||[]).forEach(u=>{if(u.partNumber>=nextFrom)nextFrom=u.partNumber+1;});
+  const etags=new Map();
+
+  if(resumable){
+    // Continue the upload that was interrupted.
+    key=saved.key;
+    uploadId=saved.uploadId;
+    partSize=saved.partSize||(8*1024*1024);
+    partCount=Math.max(1,Math.ceil(file.size/partSize));
+    Object.keys(saved.parts||{}).forEach(function(n){etags.set(Number(n),saved.parts[n]);});
+    state.uploadPhase='resuming';
+  }else{
+    if(saved){
+      // The session belongs to another file: let R2 clean the old upload up.
+      abortUpload(saved.key,saved.uploadId);
+      clearSession();
+    }
+    state.uploadPhase='uploading';
+    const initQuery=new URLSearchParams({
+      key:'builds/u'+Date.now().toString(36)+'-'+file.name,
+      size:String(file.size),
+      contentType:file.type||'application/octet-stream'
+    });
+    const initRes=await fetch(`${CONFIG.workerUrl}/r2/multipart/init?${initQuery.toString()}`,{method:'POST'});
+    if(!initRes.ok)throw new Error(t('Upload failed: ')+initRes.status);
+    const init=await initRes.json();
+    if(!init.uploadId)throw new Error(t('Upload failed: ')+'no upload id');
+    key=init.key;
+    uploadId=init.uploadId;
+    partSize=init.partSize||(8*1024*1024);
+    partCount=Math.max(1,Math.ceil(file.size/partSize));
+    (init.urls||[]).forEach(u=>urlMap.set(u.partNumber,u.url));
+  }
+
+  function persist(){
+    const parts={};
+    etags.forEach(function(etag,n){parts[n]=etag;});
+    // The bytes that are really in R2, so the hint can show how far the
+    // interrupted upload got.
+    let uploaded=0;
+    etags.forEach(function(etag,n){
+      const start=(n-1)*partSize;
+      uploaded+=Math.max(0,Math.min(partSize,file.size-start));
+    });
+    saveSession({
+      key:key,
+      uploadId:uploadId,
+      partSize:partSize,
+      signature:signature,
+      name:file.name,
+      size:file.size,
+      lastModified:file.lastModified,
+      uploaded:uploaded,
+      parts:parts
+    });
+  }
+  persist();
 
   const partLoaded=new Map();
-  const parts=[];
+  etags.forEach(function(etag,n){
+    const start=(n-1)*partSize;
+    const end=Math.min(start+partSize,file.size);
+    partLoaded.set(n,Math.max(0,end-start));
+  });
 
   function report(){
     let done=0;
-    partLoaded.forEach(v=>{done+=v;});
+    partLoaded.forEach(function(v){done+=v;});
     const pct=file.size?Math.min(100,Math.round(done/file.size*100)):0;
     onProgress(pct,done,file.size);
   }
+  report();
 
-  async function urlFor(n){
-    if(!urlMap.has(n)){
-      const q=new URLSearchParams({
-        key:key,
-        uploadId:uploadId,
-        from:String(nextFrom),
-        count:String(URL_BATCH)
-      });
-      const res=await fetch(`${CONFIG.workerUrl}/r2/multipart/presign?${q.toString()}`,{method:'POST'});
-      if(!res.ok)throw new Error(t('Upload failed: ')+res.status);
-      const data=await res.json();
-      if(!data.urls||!data.urls.length)throw new Error(t('Upload failed: ')+'no upload urls');
-      data.urls.forEach(u=>urlMap.set(u.partNumber,u.url));
-      nextFrom+=data.urls.length;
+  async function presignBatch(from){
+    const q=new URLSearchParams({
+      key:key,
+      uploadId:uploadId,
+      from:String(from),
+      count:String(URL_BATCH)
+    });
+    const res=await fetch(`${CONFIG.workerUrl}/r2/multipart/presign?${q.toString()}`,{method:'POST'});
+    if(!res.ok){
+      const error=new Error(t('Upload failed: ')+res.status);
+      error.status=res.status;
+      throw error;
     }
+    const data=await res.json();
+    if(!data.urls||!data.urls.length)throw new Error(t('Upload failed: ')+'no upload urls');
+    data.urls.forEach(u=>urlMap.set(u.partNumber,u.url));
+  }
+  async function urlFor(n){
+    // The batch always starts at n, so a part that failed can ask for a
+    // fresh URL without losing the parts that are already under way.
+    if(!urlMap.has(n))await presignBatch(n);
     return urlMap.get(n);
   }
 
   async function putPart(n){
-    const url=await urlFor(n);
     const start=(n-1)*partSize;
     const end=Math.min(start+partSize,file.size);
     const blob=file.slice(start,end);
-    partLoaded.set(n,0);
-    const etag=await xhrPut(url,blob,function(loaded){
-      partLoaded.set(n,loaded);
-      report();
-    });
-    partLoaded.set(n,blob.size);
-    report();
-    return {partNumber:n,etag:etag};
+    let lastError=null;
+    for(let attempt=0;attempt<=PART_RETRIES;attempt++){
+      try{
+        const url=await urlFor(n);
+        partLoaded.set(n,0);
+        const etag=await xhrPut(url,blob,function(loaded){
+          partLoaded.set(n,loaded);
+          report();
+        });
+        if(!etag){
+          // Without the ETag the upload cannot be completed.
+          const error=new Error(t('Upload failed: ')+'R2 returned no ETag');
+          error.fatal=true;
+          throw error;
+        }
+        partLoaded.set(n,blob.size);
+        etags.set(n,etag);
+        persist();
+        report();
+        return {partNumber:n,etag:etag};
+      }catch(err){
+        lastError=err;
+        if(err.fatal)throw err;
+        // A dropped connection or an expired signed URL: throw the URL away
+        // so the next attempt gets a fresh one and try again.
+        urlMap.delete(n);
+        if(attempt<PART_RETRIES){
+          await sleep(Math.min(15000,1000*Math.pow(2,attempt)));
+        }
+      }
+    }
+    throw lastError||new Error(t('Upload failed'));
   }
 
+  const parts=[];
   let cursor=1;
   async function worker(){
     for(;;){
       const n=cursor++;
       if(n>partCount)return;
+      if(etags.has(n))continue;  // uploaded in an earlier session
       parts.push(await putPart(n));
     }
   }
@@ -550,22 +727,39 @@ async function uploadIpa(file,onProgress){
     const lanes=[];
     for(let i=0;i<Math.min(PART_CONCURRENCY,partCount);i++)lanes.push(worker());
     await Promise.all(lanes);
-    parts.sort((a,b)=>a.partNumber-b.partNumber);
+    const all=[];
+    etags.forEach(function(etag,n){all.push({partNumber:n,etag:etag});});
+    all.sort(function(a,b){return a.partNumber-b.partNumber;});
     const doneQuery=new URLSearchParams({key:key,uploadId:uploadId});
     const doneRes=await fetch(`${CONFIG.workerUrl}/r2/multipart/complete?${doneQuery.toString()}`,{
       method:'POST',
       headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({parts:parts})
+      body:JSON.stringify({parts:all})
     });
-    if(!doneRes.ok)throw new Error(t('Upload failed: ')+doneRes.status);
+    if(!doneRes.ok){
+      const error=new Error(t('Upload failed: ')+doneRes.status);
+      error.status=doneRes.status;
+      throw error;
+    }
+    clearSession();
+    renderResumeHint();
     return key;
   }catch(err){
-    try{
-      const abortQuery=new URLSearchParams({key:key,uploadId:uploadId});
-      await fetch(`${CONFIG.workerUrl}/r2/multipart/abort?${abortQuery.toString()}`,{method:'DELETE'});
-    }catch(e){/* nothing else we can do */}
+    // The parts stay in R2 on purpose: the upload can be continued later.
+    // Only a broken session is thrown away.
+    const status=err&&err.status;
+    if(status===404||(err&&/NoSuchUpload/i.test(err.message||''))){
+      clearSession();
+      if(!isRetry)return await uploadIpa(file,onProgress,true);
+    }
     throw err;
   }
+}
+async function abortUpload(key,uploadId){
+  try{
+    const q=new URLSearchParams({key:key,uploadId:uploadId});
+    await fetch(`${CONFIG.workerUrl}/r2/multipart/abort?${q.toString()}`,{method:'DELETE'});
+  }catch(e){/* nothing else we can do */}
 }
 
 async function handleIpaSelected(file){
@@ -573,18 +767,23 @@ async function handleIpaSelected(file){
   state.ipaSize=file.size;
   state.uploadStatus='uploading';
   state.ipaR2Key=null;
+  const saved=loadSession();
+  const resuming=!!(saved&&saved.signature===fileSignature(file)&&saved.uploadId);
+  state.uploadPhase=resuming?'resuming':'uploading';
   renderUploadState();
   progressBox.classList.remove('hidden','done','failed');
   progressBar.style.width='0%';
   progressPercent.textContent='0%';
-  progressLabel.textContent=t('Uploading');
+  progressLabel.textContent=resuming?t('Resuming upload'):t('Uploading');
   progressDetail.textContent=formatBytes(0)+' / '+formatBytes(file.size);
   validateSignForm();
   fillFormFromIpa(file);
+  showToast(t('Keep this page open until the upload is finished.'),'info');
   try{
     const key=await uploadIpa(file,setProgress);
     state.ipaR2Key=key;
     state.uploadStatus='done';
+    state.uploadPhase='uploading';
     finishProgress(true);
     renderUploadState();
     validateSignForm();
@@ -592,6 +791,7 @@ async function handleIpaSelected(file){
     state.uploadStatus='failed';
     finishProgress(false);
     renderUploadState();
+    renderResumeHint();
     validateSignForm();
     showToast(err.message||t('Upload failed'),'error');
   }
@@ -604,6 +804,20 @@ document.getElementById('uploadIpaBtn').addEventListener('click',function(){
 fileInput.addEventListener('change',function(){
   const file=fileInput.files&&fileInput.files[0];
   if(file)handleIpaSelected(file);
+});
+if(linkInput){
+  linkInput.addEventListener('input',function(){
+    renderUploadState();
+    validateSignForm();
+  });
+}
+// A running upload must not be lost to a stray reload or a closed tab.
+window.addEventListener('beforeunload',function(e){
+  if(state.uploadStatus==='uploading'){
+    e.preventDefault();
+    e.returnValue='';
+    return '';
+  }
 });
 
 /* -------------------------------------------------------------------- jobs */
@@ -683,15 +897,18 @@ function selectedDylibs(){
 function validateSignForm(){
   const hasFile=!!state.ipaFileName;
   const hasIpa=!!state.ipaR2Key;
+  const link=ipaLink();
   const certId=document.getElementById('certId').value.trim();
   const bundle=document.getElementById('bundleId').value;
   const version=document.getElementById('version').value;
-  const ready=hasIpa&&certId&&bundle&&version;
+  // The IPA can come from an upload or from a download link: with a link the
+  // signing server fetches it, so the page does not have to stay open.
+  const ready=(hasIpa||link)&&certId&&bundle&&version;
   document.getElementById('signBtn').disabled=!ready;
   document.getElementById('copyScriptBtn').disabled=!ready;
   ['certId','bundleId','displayName','version','build','injectMethod','weakInject','entitlements','requesterName','requestGames'].forEach(function(id){
     const el=document.getElementById(id);
-    if(el)el.disabled=!hasFile;
+    if(el)el.disabled=!(hasFile||link);
   });
   const dylibSelect=document.getElementById('dylibSelect');
   if(dylibSelect)dylibSelect.disabled=!hasFile||state.dylibs.length===0;
@@ -751,11 +968,17 @@ document.getElementById('signBtn').addEventListener('click',async function(){
     });
     const scriptB64=btoa(unescape(encodeURIComponent(signingScript)));
     const requestId=newRequestId();
+    // An uploaded IPA already sits in R2. With a download link the signing
+    // runner fetches it, so the browser can be closed right away.
+    const ipaR2Key=state.ipaR2Key||'';
+    const ipaUrl=ipaR2Key
+      ?`${CONFIG.workerUrl}/r2/object?key=${encodeURIComponent(ipaR2Key)}`
+      :ipaLink();
     await triggerWorkflow({
       request_id:requestId,
       signing_script_b64:scriptB64,
-      ipa_r2_key:state.ipaR2Key,
-      ipa_url:`${CONFIG.workerUrl}/r2/object?key=${encodeURIComponent(state.ipaR2Key)}`,
+      ipa_r2_key:ipaR2Key,
+      ipa_url:ipaUrl,
       bundle_id:bundleId||'auto-detect',
       version,
       build_number:build,
@@ -875,6 +1098,7 @@ async function fillFormFromIpa(file){
 /* -------------------------------------------------------------------- init */
 async function init(){
   renderUploadState();
+  renderResumeHint();
   try{
     await Promise.all([loadJobs(),loadDylibs()]);
   }catch(e){
