@@ -1,16 +1,23 @@
 #!/usr/bin/env bash
-# Import a PKCS#12 certificate + private key into a macOS keychain.
+# Import a PKCS#12 certificate + private key into a macOS keychain, ready for codesign.
 #
 # Usage: bash scripts/install-cert.sh <p12-path> <password> [keychain-name]
 #
-# Why this exists:
-#   Some PKCS#12 files (including the ones served by api.sideloading.net) carry a
-#   MacData digest algorithm that macOS' `security import` cannot handle. It fails
-#   with the misleading error:
-#       security: SecKeychainItemImport: MAC verification failed during PKCS12
-#       import (wrong password?)
-#   even though the password is correct. Splitting the p12 with OpenSSL and
-#   importing the PEM parts sidesteps the macOS PKCS#12 MAC check entirely.
+# Two macOS quirks are handled here:
+#
+# 1. Some PKCS#12 files (including the ones served by api.sideloading.net) carry a
+#    MacData digest algorithm that macOS' `security import` cannot handle. It fails
+#    with the misleading error:
+#        security: SecKeychainItemImport: MAC verification failed during PKCS12
+#        import (wrong password?)
+#    even though the password is correct. Splitting the p12 with OpenSSL and
+#    importing the PEM parts sidesteps the macOS PKCS#12 MAC check entirely.
+#
+# 2. A key imported into a fresh keychain keeps a restrictive ACL. `codesign`
+#    then blocks on an "allow access?" dialog that a headless CI runner cannot
+#    display, so the job hangs until it times out. `security set-key-partition-list`
+#    grants codesign access up front, which is why the keychain gets a real
+#    (non-empty) password here.
 
 set -euo pipefail
 
@@ -23,14 +30,14 @@ if [ ! -f "$P12" ]; then
   exit 1
 fi
 
+# A random password is required for set-key-partition-list to work reliably.
+KEYCHAIN_PASSWORD=$(openssl rand -hex 24 2>/dev/null || echo "korridor-ipa-signer-$$")
+
 # --- keychain setup ---------------------------------------------------------
 security delete-keychain "$KEYCHAIN" 2>/dev/null || true
-security create-keychain -p "" "$KEYCHAIN"
-security default-keychain -s "$KEYCHAIN"
-security unlock-keychain -p "" "$KEYCHAIN"
+security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
 security set-keychain-settings -lut 21600 "$KEYCHAIN"
-# codesign only searches the keychain search list, so put ours in it explicitly.
-security list-keychains -d user -s "$KEYCHAIN"
+security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
 
 # --- pick an OpenSSL that can read the p12 ----------------------------------
 OSSL=""
@@ -69,13 +76,17 @@ echo "Split $P12 with $OSSL"
 
 # --- import -----------------------------------------------------------------
 security import /tmp/cert.pem -k "$KEYCHAIN" \
-  -T /usr/bin/codesign -T /usr/bin/security -A
+  -T /usr/bin/codesign -T /usr/bin/security
 security import /tmp/key.pem -k "$KEYCHAIN" \
-  -T /usr/bin/codesign -T /usr/bin/security -A
+  -T /usr/bin/codesign -T /usr/bin/security
 
-# Without this, codesign cannot use the imported key in a CI keychain and fails
-# with "The specified item could not be found in the keychain".
-security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "" "$KEYCHAIN" >/dev/null 2>&1 || true
+# Grant codesign access to the key so it never blocks on an ACL prompt.
+security set-key-partition-list \
+  -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+
+# codesign only searches the keychain search list.
+security list-keychains -d user -s "$KEYCHAIN"
+security default-keychain -s "$KEYCHAIN"
 
 echo "--- Identities in $KEYCHAIN ---"
 security find-identity -v "$KEYCHAIN"

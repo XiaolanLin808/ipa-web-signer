@@ -102,7 +102,13 @@ echo "Signing with identity: $SIGN_IDENTITY"
 # so reuse the profile's entitlements (codesign cannot read /dev/null here).
 plutil -extract Entitlements xml1 -o /tmp/entitlements.plist /tmp/profile.plist
 echo "Signing $APP_PATH ..."
-codesign --force --sign "$SIGN_IDENTITY" --entitlements /tmp/entitlements.plist --timestamp=none "$APP_PATH"
+
+# Guard against codesign blocking forever on a keychain ACL prompt.
+if command -v gtimeout >/dev/null 2>&1; then
+  gtimeout 1800 codesign --force --sign "$SIGN_IDENTITY" --entitlements /tmp/entitlements.plist --timestamp=none "$APP_PATH"
+else
+  perl -e 'alarm shift; exec @ARGV' 1800 codesign --force --sign "$SIGN_IDENTITY" --entitlements /tmp/entitlements.plist --timestamp=none "$APP_PATH"
+fi
 echo "=== Signing Complete ==="
 `;
 }

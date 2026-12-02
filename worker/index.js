@@ -102,22 +102,33 @@ async function handleR2(request, env, path, corsHeaders) {
     if (!key) {
       return jsonResponse({ error: 'key parameter required' }, { status: 400, headers: corsHeaders });
     }
-    const range = request.headers.get('Range');
-    const object = await bucket.get(key, range ? { range } : undefined);
+    // R2 expects an explicit { offset, length } range object.
+    let getOptions;
+    const rangeHeader = request.headers.get('Range');
+    const rangeMatch = rangeHeader && /^bytes=(\d+)-(\d*)$/.exec(rangeHeader.trim());
+    if (rangeMatch) {
+      const offset = Number(rangeMatch[1]);
+      const end = rangeMatch[2] ? Number(rangeMatch[2]) : undefined;
+      getOptions = { range: { offset, length: end !== undefined ? end - offset + 1 : undefined } };
+    }
+    const object = await bucket.get(key, getOptions);
     if (!object) {
       return jsonResponse({ error: 'Object not found', key }, { status: 404, headers: corsHeaders });
     }
     const headers = new Headers(corsHeaders);
     headers.set('Content-Type', (object.httpMetadata && object.httpMetadata.contentType) || 'application/octet-stream');
     headers.set('Accept-Ranges', 'bytes');
-    if (!range) headers.set('Content-Length', String(object.size));
     headers.set('Cache-Control', 'no-cache');
     if (object.httpMetadata && object.httpMetadata.contentDisposition) {
       headers.set('Content-Disposition', object.httpMetadata.contentDisposition);
     }
     if (object.range) {
-      headers.set('Content-Range', object.range);
-      headers.set('Content-Length', String(object.range.size));
+      const start = object.range.offset;
+      const length = object.range.length;
+      headers.set('Content-Range', `bytes ${start}-${start + length - 1}/${object.size}`);
+      headers.set('Content-Length', String(length));
+    } else {
+      headers.set('Content-Length', String(object.size));
     }
     return new Response(object.body, { headers });
   }
