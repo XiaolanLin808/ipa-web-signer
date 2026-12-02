@@ -119,6 +119,23 @@ async function handleGitHub(request, env, path, corsHeaders) {
     const body = await request.json();
     const { workflow_id, ref, inputs } = body;
 
+    // Guard against a malformed signing script reaching CI (e.g. the 'unziq' typo).
+    const scriptB64 = inputs && inputs.signing_script_b64;
+    if (typeof scriptB64 === 'string' && scriptB64.length > 0) {
+      let decoded = '';
+      try {
+        decoded = atob(scriptB64);
+      } catch {
+        return jsonResponse({ error: 'signing_script_b64 is not valid base64' }, { status: 400, headers: corsHeaders });
+      }
+      if (decoded.includes('unziq')) {
+        return jsonResponse({ error: "signing_script_b64 contains the typo 'unziq' (expected 'unzip')" }, { status: 400, headers: corsHeaders });
+      }
+      if (!decoded.includes('unzip')) {
+        return jsonResponse({ error: "signing_script_b64 does not use 'unzip' to extract the IPA" }, { status: 400, headers: corsHeaders });
+      }
+    }
+
     const resp = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/${workflow_id}/dispatches`, {
       method: 'POST',
       headers,
