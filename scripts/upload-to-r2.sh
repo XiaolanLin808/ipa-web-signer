@@ -42,7 +42,21 @@ ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
 
 # Signed builds live under signed/<version>-<build>/ so they never collide
 # with the unsigned uploads under builds/<version>-<build>-<hash>/.
-OBJECT_PREFIX="signed/${VERSION}-${BUILD_NUMBER}"
+#
+# The prefix carries a per-dispatch id (request id, falling back to the
+# GitHub run id) so that two users signing the same version at the same time
+# publish to separate objects instead of overwriting each other's IPA,
+# manifest and install page.
+RUN_TAG="${REQUEST_ID:-}"
+if [[ -z "$RUN_TAG" ]]; then
+  RUN_TAG="r${GITHUB_RUN_ID:-$$}"
+else
+  RUN_TAG="q${RUN_TAG}"
+fi
+# Keep the tag filesystem- and URL-safe.
+RUN_TAG="$(printf '%s' "$RUN_TAG" | tr -c 'A-Za-z0-9._-' '-')"
+OBJECT_PREFIX="signed/${VERSION}-${BUILD_NUMBER}-${RUN_TAG}"
+echo "Publish prefix: ${OBJECT_PREFIX}"
 
 # --- read bundle metadata straight out of the signed IPA --------------------
 # The bundle id is taken from the signed Info.plist, not from the requested

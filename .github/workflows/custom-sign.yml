@@ -44,16 +44,26 @@ on:
         required: false
         type: boolean
         default: false
+      request_id:
+        description: 'Client-generated id so concurrent users can tell their own run apart'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
   actions: write
 
-# Stable group (no run_id) so a new dispatch cancels the previous queued/in-flight
-# run instead of stacking up jobs waiting for a macOS runner.
+# Multi-user: every dispatch gets its own concurrency group and is never
+# cancelled, so two people signing at the same time do not cancel each other.
+# The request id is part of the run name, which is the only field the GitHub
+# list-runs API returns that identifies which dispatch a run belongs to.
+run-name: >-
+  sign ${{ inputs.request_id || github.run_id }}
+  ${{ inputs.bundle_id }}
 concurrency:
-  group: custom-sign-${{ github.ref }}
-  cancel-in-progress: true
+  group: custom-sign-${{ github.ref }}-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   custom-sign:
@@ -66,6 +76,7 @@ jobs:
       BUILD_NUMBER: ${{ inputs.build_number }}
       UPLOAD_TO_R2: ${{ inputs.upload_to_r2 }}
       CERT_CHECK_ONLY: ${{ inputs.cert_check_only }}
+      REQUEST_ID: ${{ inputs.request_id }}
       SIDECERT_API: https://api.sideloading.net
 
     steps:
@@ -323,6 +334,10 @@ jobs:
           # The bucket's public r2.dev URL. Published links never expire and do
           # not have to be proxied through the worker.
           R2_PUBLIC_BASE_URL: https://pub-a389a0d7145848308400196fc87d192d.r2.dev
+          # Unique per dispatch so two users signing the same version at the same
+          # time never overwrite each other's IPA, manifest or install page.
+          REQUEST_ID: ${{ inputs.request_id }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
           bash scripts/upload-to-r2.sh "$OUTPUT_PATH"
@@ -345,6 +360,8 @@ jobs:
           echo "**Bundle ID:** ${{ inputs.bundle_id }}" >> $GITHUB_STEP_SUMMARY
           echo "**Version:** ${{ inputs.version }} (${{ inputs.build_number }})" >> $GITHUB_STEP_SUMMARY
           echo "**Cert ID:** ${{ inputs.cert_id }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Request ID:** ${{ inputs.request_id || github.run_id }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Run ID:** ${{ github.run_id }}" >> $GITHUB_STEP_SUMMARY
           echo "**Output:** ${{ env.OUTPUT_PATH }}" >> $GITHUB_STEP_SUMMARY
           if [ "${{ env.UPLOAD_TO_R2 }}" = "true" ]; then
             echo "**Install Link:** ${{ steps.r2_upload.outputs.install_link }}" >> $GITHUB_STEP_SUMMARY
