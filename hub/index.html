@@ -1,0 +1,712 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Korridor Hub</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0d0f12;
+    --panel: #16191f;
+    --panel-2: #1d212a;
+    --border: #2b303b;
+    --fg: #e8eaed;
+    --muted: #9aa3b2;
+    --accent: #4c8dff;
+    --accent-2: #2f6fe0;
+    --ok: #3ddc97;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: radial-gradient(1200px 600px at 50% -10%, #1b2230 0%, var(--bg) 60%);
+    color: var(--fg);
+    font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+  }
+
+  /* ---------- header + tabs ---------- */
+  header {
+    border-bottom: 1px solid var(--border);
+    background: rgba(13, 15, 18, .82);
+    backdrop-filter: blur(10px);
+    position: sticky;
+    top: 0;
+    z-index: 10;
+  }
+  .bar {
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: 18px 20px 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .logo {
+    width: 38px; height: 38px;
+    border-radius: 11px;
+    display: grid; place-items: center;
+    background: linear-gradient(140deg, var(--accent), #7b5cff);
+    font-weight: 800; font-size: 15px; letter-spacing: .5px;
+    box-shadow: 0 6px 18px rgba(76, 141, 255, .28);
+  }
+  .brand h1 { font-size: 1.12rem; margin: 0; letter-spacing: .3px; }
+  .brand small { display: block; color: var(--muted); font-size: .78rem; }
+
+  nav[role="tablist"] {
+    display: flex;
+    gap: 6px;
+    padding: 6px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+  }
+  nav[role="tablist"] button {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-weight: 600;
+    padding: 9px 18px;
+    border-radius: 9px;
+    cursor: pointer;
+    display: flex; align-items: center; gap: 8px;
+    transition: background .15s, color .15s;
+  }
+  nav[role="tablist"] button:hover { color: var(--fg); background: var(--panel-2); }
+  nav[role="tablist"] button[aria-selected="true"] {
+    background: linear-gradient(140deg, var(--accent), var(--accent-2));
+    color: #fff;
+    box-shadow: 0 4px 14px rgba(76, 141, 255, .3);
+  }
+  nav[role="tablist"] button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .tab-ico { font-size: 1.05em; line-height: 1; }
+
+  /* ---------- language picker (flags) ---------- */
+  .lang { position: relative; }
+  .lang-btn {
+    appearance: none;
+    display: inline-flex; align-items: center; gap: 8px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    color: var(--fg);
+    font: inherit; font-size: .88rem; font-weight: 600;
+    padding: 7px 11px;
+    border-radius: 10px;
+    cursor: pointer;
+  }
+  .lang-btn:hover { background: var(--panel-2); }
+  .lang-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .lang-btn .flag { font-size: 1.25rem; line-height: 1; }
+  .lang-btn .caret { color: var(--muted); font-size: .7rem; }
+  .lang-menu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 8px);
+    min-width: 176px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 6px;
+    box-shadow: 0 18px 40px rgba(0, 0, 0, .55);
+    z-index: 30;
+  }
+  .lang-menu[hidden] { display: none; }
+  .lang-menu button {
+    appearance: none;
+    width: 100%;
+    display: flex; align-items: center; gap: 11px;
+    background: transparent;
+    border: 0;
+    color: var(--fg);
+    font: inherit; font-size: .9rem;
+    padding: 9px 11px;
+    border-radius: 9px;
+    cursor: pointer;
+    text-align: left;
+  }
+  .lang-menu button:hover { background: rgba(76, 141, 255, .14); }
+  .lang-menu button[aria-checked="true"] { background: rgba(76, 141, 255, .2); font-weight: 650; }
+  .lang-menu button .flag { font-size: 1.4rem; line-height: 1; }
+  .lang-menu button .tick { margin-left: auto; color: var(--accent); }
+
+  /* ---------- panels ---------- */
+  main { flex: 1; width: 100%; }
+  [role="tabpanel"] { display: none; }
+  [role="tabpanel"].active { display: block; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 26px 20px 48px; }
+
+  h2.section { margin: 4px 0 18px; font-size: 1.02rem; color: var(--muted); font-weight: 600; letter-spacing: .3px; }
+
+  /* ---------- game cards ---------- */
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 18px; }
+  .card {
+    background: linear-gradient(180deg, var(--panel), #13161b);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px;
+    display: flex; flex-direction: column; gap: 14px;
+  }
+  .card-top { display: flex; gap: 14px; align-items: center; }
+  .art {
+    width: 62px; height: 62px; flex: none;
+    border-radius: 15px;
+    display: grid; place-items: center;
+    font-weight: 800; font-size: 1.35rem;
+    background: linear-gradient(140deg, #ff6b6b, #b93a3a);
+    box-shadow: 0 8px 20px rgba(255, 107, 107, .22);
+  }
+  .card h3 { margin: 0 0 3px; font-size: 1.12rem; }
+  .card .meta { color: var(--muted); font-size: .84rem; }
+  .pill {
+    display: inline-block; font-size: .72rem; font-weight: 700; letter-spacing: .4px;
+    padding: 3px 9px; border-radius: 999px;
+    background: rgba(61, 220, 151, .13); color: var(--ok);
+    border: 1px solid rgba(61, 220, 151, .3);
+    text-transform: uppercase;
+  }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: auto; }
+  .btn {
+    appearance: none; border: 1px solid transparent; cursor: pointer;
+    font: inherit; font-weight: 650; text-decoration: none;
+    padding: 11px 17px; border-radius: 10px;
+    display: inline-flex; align-items: center; gap: 8px;
+    transition: filter .15s, background .15s;
+  }
+  .btn:hover { filter: brightness(1.08); }
+  .btn-primary { background: linear-gradient(140deg, var(--accent), var(--accent-2)); color: #fff; }
+  .btn-ghost { background: var(--panel-2); color: var(--fg); border-color: var(--border); }
+
+  .note { color: var(--muted); font-size: .84rem; line-height: 1.6; }
+  .note code { background: var(--panel-2); border: 1px solid var(--border); padding: 1px 6px; border-radius: 6px; font-size: .82em; }
+
+  /* ---------- signer embed ---------- */
+  .embed-shell {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    background: var(--panel);
+  }
+  .embed-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 10px 14px; border-bottom: 1px solid var(--border);
+    background: var(--panel-2);
+  }
+  .dots { display: flex; gap: 6px; }
+  .dots i { width: 11px; height: 11px; border-radius: 50%; background: #3b4250; display: block; }
+  .embed-bar .url { color: var(--muted); font-size: .8rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  iframe { display: block; width: 100%; height: calc(100vh - 250px); min-height: 620px; border: 0; background: #111; }
+
+  footer { color: var(--muted); font-size: .8rem; text-align: center; padding: 22px 20px 34px; }
+  footer a { color: var(--muted); }
+
+  .toast {
+    position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%) translateY(16px);
+    background: var(--panel-2); border: 1px solid var(--border); color: var(--fg);
+    padding: 11px 17px; border-radius: 11px; opacity: 0; pointer-events: none;
+    transition: opacity .2s, transform .2s; z-index: 50; font-size: .9rem;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, .5);
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  @media (max-width: 640px) {
+    .bar { padding-top: 14px; }
+    nav[role="tablist"] { width: 100%; }
+    nav[role="tablist"] button { flex: 1; justify-content: center; }
+    iframe { height: calc(100vh - 300px); min-height: 520px; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="bar">
+    <div class="brand">
+      <div class="logo">KH</div>
+      <div>
+        <h1 data-i18n="hub.title">Korridor Hub</h1>
+        <small data-i18n="hub.subtitle">Games & IPA signing</small>
+      </div>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+      <nav role="tablist" aria-label="Hub sections">
+        <button role="tab" id="tab-games" aria-controls="panel-games" aria-selected="true" data-tab="games">
+          <span class="tab-ico" aria-hidden="true">&#127918;</span> <span data-i18n="tab.games">Games</span>
+        </button>
+        <button role="tab" id="tab-signer" aria-controls="panel-signer" aria-selected="false" data-tab="signer" tabindex="-1">
+          <span class="tab-ico" aria-hidden="true">&#128990;</span> <span data-i18n="tab.signer">IPA Signer</span>
+        </button>
+      </nav>
+
+      <!-- language picker: click the flag of your country -->
+      <div class="lang" id="langPicker">
+        <button class="lang-btn" id="langBtn" aria-haspopup="true" aria-expanded="false"
+                aria-label="Language" data-i18n-aria="a11y.language">
+          <span class="flag" id="langFlag" aria-hidden="true">&#127487;</span>
+          <span class="caret" aria-hidden="true">&#9662;</span>
+        </button>
+        <div class="lang-menu" id="langMenu" role="menu" hidden>
+          <button role="menuitemradio" data-lang="en" aria-checked="true">
+            <span class="flag" aria-hidden="true">&#127487;</span> English
+          </button>
+          <button role="menuitemradio" data-lang="zh" aria-checked="false">
+            <span class="flag" aria-hidden="true">&#127474;</span> &#20013;&#25991;
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+  <!-- ------------------------------------------------------------ Games -->
+  <section role="tabpanel" id="panel-games" aria-labelledby="tab-games" class="active">
+    <div class="wrap">
+      <h2 class="section" data-i18n="games.heading">Available games</h2>
+      <div class="cards" id="gameList"></div>
+      <p class="note" id="gamesNote" data-i18n="games.loading">Looking for the latest signed build&hellip;</p>
+    </div>
+  </section>
+
+  <!-- -------------------------------------------------------- IPA Signer -->
+  <section role="tabpanel" id="panel-signer" aria-labelledby="tab-signer">
+    <div class="wrap">
+      <div class="embed-shell">
+        <div class="embed-bar">
+          <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
+          <span class="url" id="signerUrlLabel">korridor-ipa-signer</span>
+          <a class="btn btn-ghost" id="signerOpen" target="_blank" rel="noopener"
+             style="padding:7px 13px;font-size:.82rem">
+            <span data-i18n="signer.openNew">Open in new tab</span> &#8599;
+          </a>
+        </div>
+        <iframe id="signerFrame" title="IPA Signer"
+                loading="lazy"></iframe>
+      </div>
+      <p class="note" style="margin-top:14px" data-i18n="signer.note">
+        The signer runs GitHub Actions on a macOS runner. Multiple people can sign at the same
+        time &mdash; each request gets its own run and its own published build.
+      </p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <span data-i18n="footer.hosted">Hosted on Cloudflare R2</span> &middot;
+  <a href="https://korridor-ipa-signer.xiaolanlin808.workers.dev/" target="_blank" rel="noopener" data-i18n="tab.signer">IPA Signer</a>
+</footer>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  var API_BASE = 'https://korridor-ipa-signer-api.xiaolanlin808.workers.dev/api';
+  var PUBLIC_BASE = 'https://pub-a389a0d7145848308400196fc87d192d.r2.dev';
+  var SIGNER_URL = 'https://korridor-ipa-signer.xiaolanlin808.workers.dev/';
+  var LANG_KEY = 'korridor.lang';
+  // True once the embedded signer has actually loaded.
+  var frameLoaded = false;
+
+  /* ------------------------------------------------------------ i18n */
+  var I18N = {
+    en: {
+      'hub.title': 'Korridor Hub',
+      'hub.subtitle': 'Games & IPA signing',
+      'a11y.language': 'Language',
+      'tab.games': 'Games',
+      'tab.signer': 'IPA Signer',
+      'games.heading': 'Available games',
+      'games.loading': 'Looking for the latest signed build…',
+      'games.ready': 'Install directly on an iPhone, or download the IPA and install it with any OTA tool.',
+      'games.none': 'No signed builds are published yet.',
+      'games.pending': 'No signed build published yet.',
+      'games.unreachable': 'Could not reach the build list. Open the install page directly.',
+      'games.openInstallPage': 'Open the install page directly',
+      'game.signed': 'signed',
+      'game.install': 'Install on iPhone',
+      'game.download': 'Download IPA',
+      'game.installPage': 'Install page',
+      'game.blurb': 'A roguelike dungeon crawler. Sign and install the iPhone build.',
+      'signer.openNew': 'Open in new tab',
+      'signer.note': 'The signer runs GitHub Actions on a macOS runner. Multiple people can sign at the same time — each request gets its own run and its own published build.',
+      'footer.hosted': 'Hosted on Cloudflare R2'
+    },
+    zh: {
+      'hub.title': 'Korridor 中转站',
+      'hub.subtitle': '游戏与 IPA 签名',
+      'a11y.language': '语言',
+      'tab.games': '游戏',
+      'tab.signer': 'IPA 签名',
+      'games.heading': '可用游戏',
+      'games.loading': '正在查找最新的已签名版本…',
+      'games.ready': '可直接在 iPhone 上安装，或下载 IPA 后使用任意 OTA 工具安装。',
+      'games.none': '尚未发布任何已签名版本。',
+      'games.pending': '该游戏还没有已签名的版本。',
+      'games.unreachable': '无法获取版本列表，请直接打开安装页面。',
+      'games.openInstallPage': '直接打开安装页面',
+      'game.signed': '已签名',
+      'game.install': '在 iPhone 上安装',
+      'game.download': '下载 IPA',
+      'game.installPage': '安装页面',
+      'game.blurb': '一款地牢爬行类 Roguelike 游戏，可签名并在 iPhone 上安装。',
+      'signer.openNew': '在新标签页打开',
+      'signer.note': '签名工具通过 GitHub Actions 在 macOS 运行器上执行。多名用户可以同时签名，每个请求都有独立的运行和独立的发布版本。',
+      'footer.hosted': '托管于 Cloudflare R2'
+    }
+  };
+
+  var LANGS = [
+    { code: 'en', flag: '\u{1F1EC}\u{1F1E7}', label: 'English' },
+    { code: 'zh', flag: '\u{1F1E8}\u{1F1F3}', label: '中文' }
+  ];
+
+  function detectLang() {
+    try {
+      var saved = localStorage.getItem(LANG_KEY);
+      if (saved && I18N[saved]) return saved;
+    } catch (e) { /* ignore */ }
+    var nav = (navigator.languages && navigator.languages[0]) || navigator.language || '';
+    if (/^zh/i.test(nav)) return 'zh';
+    return 'en';
+  }
+
+  var lang = detectLang();
+
+  function t(key) {
+    return (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key;
+  }
+
+  function applyI18n(root) {
+    var scope = root || document;
+    scope.querySelectorAll('[data-i18n]').forEach(function (el) {
+      el.textContent = t(el.getAttribute('data-i18n'));
+    });
+    scope.querySelectorAll('[data-i18n-aria]').forEach(function (el) {
+      el.setAttribute('aria-label', t(el.getAttribute('data-i18n-aria')));
+    });
+  }
+
+  /* ------------------------------------------------------ language menu */
+  var langBtn = document.getElementById('langBtn');
+  var langMenu = document.getElementById('langMenu');
+  var langFlag = document.getElementById('langFlag');
+
+  function flagOf(code) {
+    var found = LANGS.filter(function (l) { return l.code === code; })[0];
+    return found ? found.flag : LANGS[0].flag;
+  }
+
+  function syncLangUi() {
+    langFlag.textContent = flagOf(lang);
+    langMenu.querySelectorAll('button[data-lang]').forEach(function (b) {
+      b.setAttribute('aria-checked', b.dataset.lang === lang ? 'true' : 'false');
+    });
+    document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+    document.title = t('hub.title');
+  }
+
+  function setLang(code, fromFrame) {
+    if (!I18N[code] || code === lang) { closeLangMenu(); return; }
+    lang = code;
+    try { localStorage.setItem(LANG_KEY, code); } catch (e) { /* ignore */ }
+    applyI18n();
+    syncLangUi();
+    renderGames();
+    if (noteKey) setNote(noteKey);
+    else {
+      // The note is not in a known state yet - keep the static translation.
+      gamesNote.textContent = t('games.loading');
+    }
+    // keep the embedded signer in the same language
+    document.getElementById('signerOpen').href = SIGNER_URL + '?lang=' + encodeURIComponent(code);
+    if (fromFrame) return;
+    var frame = document.getElementById('signerFrame');
+    if (frameLoaded) {
+      // Tell the running frame directly so it does not lose its state (a reload
+      // would discard anything the user already selected).
+      try {
+        frame.contentWindow.postMessage({ type: 'korridor:lang', lang: code }, '*');
+      } catch (e) { /* ignore */ }
+    } else {
+      // The frame has not loaded yet - bake the language into its URL.
+      frame.src = SIGNER_URL + '?lang=' + encodeURIComponent(code);
+    }
+  }
+
+  // The embedded signer tells us when its own flag picker changes the language.
+  window.addEventListener('message', function (e) {
+    if (e.source !== document.getElementById('signerFrame').contentWindow) return;
+    var d = e.data;
+    if (d && d.type === 'korridor:lang' && I18N[d.lang]) setLang(d.lang, true);
+  });
+
+  function openLangMenu() {
+    langMenu.hidden = false;
+    langBtn.setAttribute('aria-expanded', 'true');
+  }
+  function closeLangMenu() {
+    langMenu.hidden = true;
+    langBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  langBtn.addEventListener('click', function (e) {
+    e.stopPropagation();
+    if (langMenu.hidden) openLangMenu(); else closeLangMenu();
+  });
+  langMenu.addEventListener('click', function (e) {
+    var btn = e.target.closest('button[data-lang]');
+    if (!btn) return;
+    setLang(btn.dataset.lang);
+    closeLangMenu();
+  });
+  document.addEventListener('click', function (e) {
+    if (!document.getElementById('langPicker').contains(e.target)) closeLangMenu();
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') closeLangMenu();
+  });
+
+  /* ------------------------------------------------------------------ tabs */
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('[role="tab"]'));
+  var panels = Array.prototype.slice.call(document.querySelectorAll('[role="tabpanel"]'));
+
+  function selectTab(name, pushHash) {
+    var found = false;
+    tabs.forEach(function (tab) {
+      var on = tab.dataset.tab === name;
+      if (on) found = true;
+      tab.setAttribute('aria-selected', on ? 'true' : 'false');
+      tab.tabIndex = on ? 0 : -1;
+    });
+    if (!found) name = 'games';
+    panels.forEach(function (panel) {
+      panel.classList.toggle('active', panel.id === 'panel-' + name);
+    });
+    if (pushHash !== false) {
+      try { history.replaceState(null, '', '#' + name); } catch (e) { /* ignore */ }
+    }
+    if (name === 'games') refreshGames();
+    if (name === 'signer') {
+      // The frame is lazy-loaded; make sure it starts loading when the tab
+      // is actually shown.
+      var frame = document.getElementById('signerFrame');
+      if (!frame.getAttribute('src')) frame.src = SIGNER_URL + '?lang=' + encodeURIComponent(lang);
+    }
+  }
+
+  tabs.forEach(function (tab) {
+    tab.addEventListener('click', function () { selectTab(tab.dataset.tab); });
+    tab.addEventListener('keydown', function (e) {
+      var i = tabs.indexOf(tab);
+      var next = null;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = tabs[(i + 1) % tabs.length];
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = tabs[(i - 1 + tabs.length) % tabs.length];
+      else if (e.key === 'Home') next = tabs[0];
+      else if (e.key === 'End') next = tabs[tabs.length - 1];
+      if (next) {
+        e.preventDefault();
+        next.focus();
+        selectTab(next.dataset.tab);
+      }
+    });
+  });
+
+  window.addEventListener('hashchange', function () {
+    selectTab(location.hash.replace('#', '') || 'games', false);
+  });
+
+  /* ----------------------------------------------------------------- games */
+  var gamesNote = document.getElementById('gamesNote');
+  var gameList = document.getElementById('gameList');
+  var lastBuilds = {};
+
+  // Each entry becomes a card in the Games tab. Add more games here.
+  var GAMES = [
+    { id: 'korridor', name: 'KORRIDOR', initials: 'K', blurbKey: 'game.blurb', prefix: 'signed/' }
+  ];
+
+  function fmtSize(bytes) {
+    if (!bytes && bytes !== 0) return '';
+    if (bytes < 1024) return bytes + ' B';
+    var mb = bytes / (1024 * 1024);
+    return mb >= 1024 ? (mb / 1024).toFixed(2) + ' GB' : mb.toFixed(1) + ' MB';
+  }
+
+  // The note under the game cards is stored as a translation key so it can be
+  // re-rendered when the language changes.
+  var noteKey = 'games.loading';
+
+  function setNote(key) {
+    noteKey = key;
+    gamesNote.textContent = t(key);
+  }
+
+  function renderGames() {
+    gameList.innerHTML = '';
+    GAMES.forEach(function (game) {
+      var build = lastBuilds[game.id];
+      var card = document.createElement('div');
+      card.className = 'card';
+
+      var top = document.createElement('div');
+      top.className = 'card-top';
+      top.innerHTML =
+        '<div class="art" aria-hidden="true">' + game.initials + '</div>' +
+        '<div><h3>' + game.name + '</h3>' +
+        '<div class="meta"></div></div>';
+      top.querySelector('.meta').textContent = t(game.blurbKey);
+      card.appendChild(top);
+
+      if (build) {
+        var badge = document.createElement('div');
+        var pill = document.createElement('span');
+        pill.className = 'pill';
+        pill.textContent = t('game.signed');
+        badge.appendChild(pill);
+        var meta = document.createElement('span');
+        meta.className = 'meta';
+        meta.textContent = ' ' + build.version + (build.size ? ' · ' + fmtSize(build.size) : '');
+        badge.appendChild(meta);
+        card.appendChild(badge);
+
+        var actions = document.createElement('div');
+        actions.className = 'actions';
+
+        var install = document.createElement('a');
+        install.className = 'btn btn-primary';
+        install.href = 'itms-services://?action=download-manifest&url=' + encodeURIComponent(build.manifestUrl);
+        install.textContent = t('game.install');
+        actions.appendChild(install);
+
+        var dl = document.createElement('a');
+        dl.className = 'btn btn-ghost';
+        dl.href = build.ipaUrl;
+        dl.setAttribute('download', '');
+        dl.textContent = t('game.download');
+        actions.appendChild(dl);
+
+        var page = document.createElement('a');
+        page.className = 'btn btn-ghost';
+        page.href = build.pageUrl;
+        page.target = '_blank';
+        page.rel = 'noopener';
+        page.textContent = t('game.installPage');
+        actions.appendChild(page);
+
+        card.appendChild(actions);
+      } else {
+        var pending = document.createElement('div');
+        pending.className = 'note';
+        pending.textContent = t('games.pending');
+        card.appendChild(pending);
+      }
+
+      gameList.appendChild(card);
+    });
+  }
+
+  function refreshGames() {
+    renderGames();
+    fetch(API_BASE + '/r2/list?prefix=signed/&limit=1000', { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        var objects = (data && data.objects) || [];
+        if (!objects.length) {
+          setNote('games.none');
+          return;
+        }
+        // Group the objects by their publish folder and keep the newest one.
+        var folders = {};
+        objects.forEach(function (obj) {
+          var parts = String(obj.key).split('/');
+          if (parts.length < 3) return;
+          var folder = parts[0] + '/' + parts[1];
+          var file = parts.slice(2).join('/');
+          if (!folders[folder]) folders[folder] = { folder: folder, files: {}, uploaded: 0 };
+          folders[folder].files[file] = obj;
+          var when = Date.parse(obj.uploaded || '') || 0;
+          if (when > folders[folder].uploaded) folders[folder].uploaded = when;
+        });
+
+        GAMES.forEach(function (game) {
+          var candidates = Object.keys(folders).filter(function (f) {
+            return f.indexOf(game.prefix) === 0;
+          });
+          if (!candidates.length) return;
+          candidates.sort(function (a, b) { return folders[b].uploaded - folders[a].uploaded; });
+          var pick = folders[candidates[0]];
+
+          var manifest = pick.files['manifest.plist'];
+          var page = pick.files['index.html'];
+          var ipa = null;
+          Object.keys(pick.files).forEach(function (f) {
+            if (/\.ipa$/i.test(f)) ipa = pick.files[f];
+          });
+          if (!manifest || !ipa) return;
+
+          var root = base();
+          var m = String(manifest.key).match(/^signed\/([^/]+)\/manifest\.plist$/);
+          // The folder is "<version>-<build>-<tag>"; drop the per-request tag.
+          var label = m ? m[1].replace(/-q[A-Za-z0-9._-]+$/, '') : 'build';
+          lastBuilds[game.id] = {
+            version: label,
+            size: ipa.size,
+            manifestUrl: root + '/' + manifest.key,
+            ipaUrl: root + '/' + ipa.key,
+            pageUrl: page ? root + '/' + page.key : root + '/' + manifest.key
+          };
+        });
+
+        renderGames();
+        setNote('games.ready');
+      })
+      .catch(function () {
+        gamesNote.innerHTML = '';
+        gamesNote.appendChild(document.createTextNode(t('games.unreachable') + ' '));
+        var a = document.createElement('a');
+        a.href = base() + '/signed/0.0.11-0/index.html';
+        a.target = '_blank';
+        a.rel = 'noopener';
+        a.textContent = t('games.openInstallPage');
+        gamesNote.appendChild(a);
+        noteKey = null;
+      });
+  }
+
+  function base() {
+    // When the hub is served from the R2 public URL, use that as the origin
+    // so the links keep working if the bucket moves to another domain.
+    return (location.origin && location.origin !== 'null') ? location.origin : PUBLIC_BASE;
+  }
+
+  /* ------------------------------------------------------------------ init */
+  applyI18n();
+  syncLangUi();
+  document.getElementById('signerUrlLabel').textContent = SIGNER_URL.replace(/^https?:\/\//, '');
+  var signerFrame = document.getElementById('signerFrame');
+  signerFrame.addEventListener('load', function () { frameLoaded = true; });
+  if (location.hash.replace('#', '') === 'signer') {
+    signerFrame.src = SIGNER_URL + '?lang=' + encodeURIComponent(lang);
+  }
+  document.getElementById('signerOpen').href = SIGNER_URL + '?lang=' + encodeURIComponent(lang);
+
+  var initial = (location.hash || '').replace('#', '');
+  selectTab(initial || 'games', false);
+  refreshGames();
+  setInterval(refreshGames, 30000);
+})();
+</script>
+</body>
+</html>

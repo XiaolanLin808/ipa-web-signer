@@ -351,9 +351,23 @@ async function hmac(key, data) {
   return await crypto.subtle.sign('HMAC', cryptoKey, dataBuffer);
 }
 
+/**
+ * Build a JSON Response.
+ *
+ * Callers pass either a full ResponseInit (`{ status, headers }`) or a plain
+ * headers object (the shared `corsHeaders` map). Passing a bare headers map
+ * into `new Response(body, options)` silently drops every header, because
+ * `Access-Control-Allow-Origin` is not a ResponseInit field - it has to live
+ * inside `options.headers`. Normalise both shapes here so CORS is always sent.
+ */
 function jsonResponse(data, options = {}) {
-  return new Response(JSON.stringify(data), {
-    ...options,
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-  });
+  const isResponseInit =
+    Object.prototype.hasOwnProperty.call(options, 'status') ||
+    Object.prototype.hasOwnProperty.call(options, 'statusText') ||
+    Object.prototype.hasOwnProperty.call(options, 'headers');
+
+  const init = isResponseInit ? { ...options } : { headers: { ...options } };
+  init.headers = { 'Content-Type': 'application/json', ...(init.headers || {}) };
+
+  return new Response(JSON.stringify(data), init);
 }
