@@ -69,6 +69,7 @@ const script = generateSigningScript({
   injectMethod: 'insert_dylib',
   weakInject: false,
   entitlements: {},
+  workerUrl: 'https://korridor-ipa-signer-api.xiaolanlin808.workers.dev/api',
 });
 
 if (args.check) {
