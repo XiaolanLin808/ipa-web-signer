@@ -272,7 +272,6 @@
     font: inherit; font-size: .88rem;
   }
   .build-name-input:focus { outline: none; border-color: var(--accent); }
-  .build-muted { color: var(--muted); font-size: .82rem; }
 
   footer { color: var(--muted); font-size: .8rem; text-align: center; padding: 22px 20px 34px; }
   footer a { color: var(--muted); }
@@ -312,7 +311,7 @@
           <span class="tab-ico" aria-hidden="true">&#127918;</span> <span data-i18n="tab.games">Games</span>
         </button>
         <button role="tab" id="tab-signer" aria-controls="panel-signer" aria-selected="false" data-tab="signer" tabindex="-1">
-          <span class="tab-ico" aria-hidden="true">&#128990;</span> <span data-i18n="tab.signer">IPA Signer</span>
+          <span class="tab-ico" aria-hidden="true">&#128295;</span> <span data-i18n="tab.signer">IPA Signer</span>
         </button>
         <button role="tab" id="tab-admin" aria-controls="panel-admin" aria-selected="false" data-tab="admin" tabindex="-1">
           <span class="tab-ico" aria-hidden="true">&#128273;</span> <span data-i18n="tab.admin">Admin</span>
@@ -845,7 +844,6 @@
     request.className = 'flag-pill' + (build.requested ? ' request' : '');
     request.textContent = build.requested ? t('admin.requested') : t('admin.notRequested');
     flags.appendChild(request);
-
     var dylib = document.createElement('span');
     dylib.className = 'flag-pill dylib';
     if (build.hasDylib === true) dylib.textContent = t('admin.dylibYes');
@@ -948,18 +946,12 @@
           review(build.id, 'reject', '');
         });
         actions.appendChild(reject);
-      } else {
-        var muted = document.createElement('span');
-        muted.className = 'build-muted';
-        muted.textContent = t('admin.notRequested');
-        actions.appendChild(muted);
       }
 
       row.appendChild(actions);
       adminBuilds.appendChild(row);
     });
   }
-
   function review(id, decision, name) {
     api('/admin/review', { method: 'POST', token: adminToken, body: { id: id, decision: decision, name: name } })
       .then(function () {
