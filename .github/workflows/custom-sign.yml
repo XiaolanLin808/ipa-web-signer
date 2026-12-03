@@ -36,7 +36,7 @@ on:
         required: true
         type: string
       cert_id:
-        description: 'Certificate ID of the certificate in certs/ (24 = Ecolab Inc epiddev)'
+        description: 'Certificate ID of the certificate in certs/ (24 = Ecolab Inc epiddev). The page always sends 24: the certificate is fixed.'
         required: false
         default: '24'
         type: string
