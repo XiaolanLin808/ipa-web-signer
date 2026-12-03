@@ -324,7 +324,7 @@ var SIGNER_I18N = {
     'signer.storageDylib': 'dylib',
     'signer.storageFailed': 'Storage could not be read',
     'signer.storageNotConfigured': 'not configured',
-    'signer.storageHint': 'Free tier: 10 GB each. IPAs that were never signed are removed after 24 hours.',
+    'signer.storageHint': 'Free tier: 10 GB each. Your upload is staged in R2 and removed after the build; the signed games are kept in B2.',
     'signer.scriptCopied': 'Script copied',
     'signer.loadFailed': 'Failed to load data',
     'signer.jobStarted': 'Signing job started - request ',
@@ -858,8 +858,8 @@ function abortUpload(key,uploadId){
 /**
  * Upload the unsigned IPA. It is staged in the private R2 staging bucket
  * under uploads/ipas/ and the signing runner downloads it from there (the
- * R2 egress is free). The runner copies it to B2 afterwards, so B2 keeps
- * the archive of what was signed.
+ * R2 egress is free). The runner removes the staged copy once the signed
+ * build was published to the B2 games collection.
  */
 async function uploadIpa(file,onProgress){
   const key='uploads/ipas/'+Date.now().toString(36)+'-'+file.name;
@@ -997,8 +997,9 @@ function updateDylibSelect(){
 /**
  * Upload a dylib to the staging bucket so the signing runner can inject it.
  *
- * The upload uses the same multipart upload as the IPA. The runner copies
- * the dylib to the B2 archive once the build is signed.
+ * The upload uses the same multipart upload as the IPA. The dylib stays in
+ * the staging bucket for a day (the hourly cleanup job removes it), so a
+ * later build can use it again.
  */
 async function uploadDylib(file){
   const nameEl=document.getElementById('dylibFileName');

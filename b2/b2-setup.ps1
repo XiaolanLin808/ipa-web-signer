@@ -343,7 +343,7 @@ if ($bucketList -match [regex]::Escape($Bucket)) {
 }
 
 # ------------------------------------------------------------------ 4. CORS
-Write-Step '4/7 The CORS rules (the path the browser uses)'
+Write-Step '4/7 The CORS rules'
 if ($SkipS3Cors) {
     Write-Note 'skipped because -SkipS3Cors was given'
 } elseif (-not $s3KeyId -or -not $s3KeySecret) {

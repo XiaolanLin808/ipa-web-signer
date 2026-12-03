@@ -79,9 +79,9 @@ kept for good lives in B2. The approved apps are downloaded from B2 as well
 the account has a payment history).
 
 **B2 is only ever talked to through its S3-compatible API** (SigV4,
-path-style, `https://s3.<region>.backblazeb2.com`). The Worker, the GitHub
-workflow and the browser all use plain S3 semantics against it, so one code
-path serves both providers. No `b2sdk`/`boto` in the deployed code.
+path-style, `https://s3.<region>.backblazeb2.com`). The Worker and the GitHub
+workflow use plain S3 semantics against it, so one code path serves both
+providers. No `b2sdk`/`boto` in the deployed code.
 
 The B2 key must be able to sign **S3** requests, because that is the API
 the Worker and the workflow speak. The master key from
