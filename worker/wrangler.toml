@@ -6,10 +6,17 @@ compatibility_flags = ["nodejs_compat"]
 # Environment variables (set via wrangler secret put or dashboard)
 vars = {
   GITHUB_REPO = "XiaolanLin808/ipa-web-signer",
+  # --- R2: the published games (signed IPA + manifest + install page) -------
   R2_BUCKET_NAME = "korridor-private",
   # The bucket's public r2.dev URL. Used to build the install / download links
   # that are handed out for published builds.
-  R2_PUBLIC_BASE_URL = "https://pub-a389a0d7145848308400196fc87d192d.r2.dev"
+  R2_PUBLIC_BASE_URL = "https://pub-a389a0d7145848308400196fc87d192d.r2.dev",
+  # --- B2: the user uploads (unsigned IPAs + dylibs) ------------------------
+  B2_BUCKET_NAME = "korridor-uploads",
+  # The B2 region and its S3 compatible endpoint. Both come from the
+  # Backblaze bucket details page.
+  B2_REGION = "us-west-004",
+  B2_S3_ENDPOINT = "https://s3.us-west-004.backblazeb2.com"
 }
 
 # R2 Bucket binding
@@ -18,7 +25,7 @@ binding = "R2_BUCKET"
 bucket_name = "korridor-private"
 
 # The cleanup job: every hour it removes the staged uploads and the unfinished
-# multipart uploads, so nothing that was never used stays in the bucket.
+# multipart uploads, so nothing that was never used stays in the buckets.
 [triggers]
 crons = ["0 * * * *"]
 
@@ -29,3 +36,9 @@ crons = ["0 * * * *"]
 # R2_SECRET_ACCESS_KEY = "your-secret-key"
 # ADMIN_PASSWORD = "the admin login password"
 # ADMIN_TOKEN_SECRET = "a random string used to sign admin session tokens"
+
+# Backblaze B2 (the user uploads). Use the S3 compatible key from the
+# Backblaze "App Keys" page - it is the only key that can sign requests
+# for the S3 API.
+# B2_ACCESS_KEY_ID = "your-b2-s3-key-id"
+# B2_SECRET_ACCESS_KEY = "your-b2-s3-key-secret"

@@ -2,23 +2,45 @@
  * Cloudflare Worker - API Gateway for Serverless IPA Signer
  *
  * Handles:
+ * - Backblaze B2 uploads (chunked multipart) and downloads
  * - R2 uploads (chunked multipart) and downloads
  * - R2 file listing
  * - Build registry (metadata for every signed build)
  * - Admin area (login, list every signed build, publish to the Games tab)
  * - GitHub API proxy (trigger workflow, get status)
+ * - Storage usage report (how full R2 and B2 are)
  * - CORS handling
+ *
+ * Storage split (both providers are talked to with the same S3 API code):
+ *
+ *   R2 (Cloudflare, 10 GB free, public via r2.dev)
+ *     - signed/            the approved games: signed IPA + manifest + install page
+ *     - builds-registry/   the metadata of every signed build
+ *     - admin/             the publish state
+ *   B2 (Backblaze, 10 GB free, private)
+ *     - uploads/ipas/      the unsigned IPAs the users upload
+ *     - uploads/dylibs/    the dylibs / tweaks the users upload
+ *
+ * The user uploads are the big, disposable files, so they live in B2 and the
+ * 10 GB of R2 is reserved for the games that are actually published.
  *
  * It also runs a scheduled cleanup (see the cron trigger in wrangler.toml):
  * every hour it removes the staged uploads and the unfinished multipart
- * uploads that nobody finished, so the bucket does not fill up with files
+ * uploads that nobody finished, so the buckets do not fill up with files
  * that are never used.
  */
 
-// How long a staged upload (builds/u...) may stay in the bucket.
+// How long a staged upload (R2: builds/u..., B2: uploads/ipas/...) may stay
+// in the bucket.
 const STAGED_UPLOAD_MAX_AGE_MS = 2 * 60 * 60 * 1000; // 2 hours
 // How long an unfinished multipart upload may keep its parts.
 const OPEN_UPLOAD_MAX_AGE_MS = 60 * 60 * 1000; // 1 hour
+// The uploads in B2 are kept a little longer than the staged ones in R2, so
+// an IPA that was uploaded for a signing run can still be re-used the same
+// day.
+const B2_STAGED_UPLOAD_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours
+// The free tier of both providers.
+const FREE_TIER_BYTES = 10 * 1024 * 1024 * 1024; // 10 GB
 
 export default {
   async fetch(request, env, ctx) {
@@ -43,6 +65,16 @@ export default {
       if (path.startsWith('/api/r2/')) {
         // await is required: otherwise a rejection inside handleR2 escapes this try/catch
         return await handleR2(request, env, path, corsHeaders);
+      }
+
+      // Backblaze B2 uploads / downloads (the user uploads live here)
+      if (path.startsWith('/api/b2/')) {
+        return await handleB2(request, env, path, corsHeaders);
+      }
+
+      // How much space is used in R2 (published games) and in B2 (user uploads)
+      if (path === '/api/storage') {
+        return await handleStorage(request, env, corsHeaders);
       }
 
       // GitHub API Proxy
@@ -77,7 +109,8 @@ export default {
    *
    * Removes what an upload leaves behind when it is not finished:
    * - the staged objects under builds/u... that were never signed,
-   * - the parts of multipart uploads that were never completed.
+   * - the parts of multipart uploads that were never completed,
+   * - the same two things in B2, where the user uploads live.
    *
    * Signed builds under signed/ are never touched: they are the published
    * builds and an admin removes them with the Reject button.
@@ -96,7 +129,9 @@ export default {
  * Delete the staged uploads and abort the unfinished multipart uploads.
  *
  * The limits can be overridden with the STAGED_UPLOAD_MAX_AGE_MS and
- * OPEN_UPLOAD_MAX_AGE_MS variables (milliseconds).
+ * OPEN_UPLOAD_MAX_AGE_MS variables (milliseconds). B2 has its own limit
+ * (B2_STAGED_UPLOAD_MAX_AGE_MS) because the user uploads are kept a little
+ * longer than the staged ones in R2.
  */
 async function cleanupStagedUploads(env) {
   const bucket = env.R2_BUCKET;
@@ -127,19 +162,72 @@ async function cleanupStagedUploads(env) {
 
   // Unfinished multipart uploads: their parts take up space until R2 aborts
   // them a week later.
-  const uploads = await listMultipartUploads(env, bucketName, 'builds/u');
+  const uploads = await listMultipartUploads(r2Target(env), 'builds/u');
   for (const upload of uploads) {
     const started = upload.initiated ? upload.initiated.getTime() : 0;
     if (!started || now - started > openMaxAge) {
-      const ok = await abortMultipartUpload(env, bucketName, upload.key, upload.uploadId);
+      const ok = await abortMultipartUpload(r2Target(env), upload.key, upload.uploadId);
       if (ok) abortedUploads.push(upload.key);
     }
   }
+
+  // The same cleanup for the user uploads in B2.
+  const b2 = cleanupB2Uploads(env, now);
+  deletedObjects.push(...b2.deletedObjects);
+  abortedUploads.push(...b2.abortedUploads);
 
   return {
     deletedObjects: deletedObjects.length,
     abortedUploads: abortedUploads.length,
   };
+}
+
+/**
+ * Clean up the user uploads in B2.
+ *
+ * The staged IPAs (uploads/ipas/...) are only needed until the signing run
+ * picked them up, the dylibs (uploads/dylibs/...) are kept because they are
+ * small and are reused by later runs.
+ */
+async function cleanupB2Uploads(env, now) {
+  const target = b2Target(env);
+  const deletedObjects = [];
+  const abortedUploads = [];
+
+  if (!target.accessKeyId || !target.secretAccessKey) {
+    // B2 is not configured (yet) - nothing to clean.
+    return { deletedObjects, abortedUploads };
+  }
+
+  const maxAge = Number(env.B2_STAGED_UPLOAD_MAX_AGE_MS || B2_STAGED_UPLOAD_MAX_AGE_MS);
+  const openMaxAge = Number(env.OPEN_UPLOAD_MAX_AGE_MS || OPEN_UPLOAD_MAX_AGE_MS);
+
+  // Old staged IPAs.
+  let cursor;
+  for (let round = 0; round < 10; round++) {
+    const listed = await listB2Objects(target, 'uploads/ipas/', 1000, cursor);
+    for (const object of listed.objects) {
+      const uploaded = Date.parse(object.uploaded || '') || 0;
+      if (uploaded && now - uploaded > maxAge) {
+        const ok = await deleteB2Object(target, object.key);
+        if (ok) deletedObjects.push(object.key);
+      }
+    }
+    if (!listed.truncated || !listed.cursor) break;
+    cursor = listed.cursor;
+  }
+
+  // Multipart uploads that were started but never finished.
+  const uploads = await listMultipartUploads(target, 'uploads/');
+  for (const upload of uploads) {
+    const started = upload.initiated ? upload.initiated.getTime() : 0;
+    if (!started || now - started > openMaxAge) {
+      const ok = await abortMultipartUpload(target, upload.key, upload.uploadId);
+      if (ok) abortedUploads.push(upload.key);
+    }
+  }
+
+  return { deletedObjects, abortedUploads };
 }
 
 async function handleR2(request, env, path, corsHeaders) {
@@ -162,7 +250,7 @@ async function handleR2(request, env, path, corsHeaders) {
       return jsonResponse({ error: 'key parameter required' }, { status: 400, headers: corsHeaders });
     }
 
-    const signedUrl = await createPresignedUrl(bucketName, key, actionType, expires, env);
+    const signedUrl = await createPresignedUrl(r2Target(env), key, actionType, expires);
     return jsonResponse({ url: signedUrl, key, action: actionType, expires }, corsHeaders);
   }
 
@@ -265,7 +353,7 @@ async function handleR2(request, env, path, corsHeaders) {
     const contentType = url.searchParams.get('contentType') || 'application/octet-stream';
     const size = parseInt(url.searchParams.get('size') || '0', 10);
 
-    const uploadId = await createMultipartUpload(env, bucketName, key, contentType);
+    const uploadId = await createMultipartUpload(r2Target(env), key, contentType);
     if (!uploadId) {
       return jsonResponse({ error: 'Could not start the multipart upload' }, { status: 502, headers: corsHeaders });
     }
@@ -280,7 +368,7 @@ async function handleR2(request, env, path, corsHeaders) {
 
     // Hand out the first batch of part URLs right away so the client can
     // start uploading without a second round trip.
-    const urls = await presignUploadParts(env, bucketName, key, uploadId, 1, Math.min(20, partCount));
+    const urls = await presignUploadParts(r2Target(env), key, uploadId, 1, Math.min(20, partCount));
 
     return jsonResponse({
       uploadId,
@@ -299,7 +387,7 @@ async function handleR2(request, env, path, corsHeaders) {
     }
     const from = parseInt(url.searchParams.get('from') || '1', 10);
     const count = Math.min(100, parseInt(url.searchParams.get('count') || '20', 10));
-    const urls = await presignUploadParts(env, bucketName, key, uploadId, from, count);
+    const urls = await presignUploadParts(r2Target(env), key, uploadId, from, count);
     return jsonResponse({ urls }, corsHeaders);
   }
 
@@ -315,7 +403,7 @@ async function handleR2(request, env, path, corsHeaders) {
       return jsonResponse({ error: 'parts are required' }, { status: 400, headers: corsHeaders });
     }
     parts.sort((a, b) => a.partNumber - b.partNumber);
-    const ok = await completeMultipartUpload(env, bucketName, key, uploadId, parts);
+    const ok = await completeMultipartUpload(r2Target(env), key, uploadId, parts);
     if (!ok) {
       return jsonResponse({ error: 'Could not complete the multipart upload' }, { status: 502, headers: corsHeaders });
     }
@@ -328,14 +416,464 @@ async function handleR2(request, env, path, corsHeaders) {
     if (!key || !uploadId) {
       return jsonResponse({ error: 'key and uploadId are required' }, { status: 400, headers: corsHeaders });
     }
-    await abortMultipartUpload(env, bucketName, key, uploadId);
+    await abortMultipartUpload(r2Target(env), key, uploadId);
     return jsonResponse({ success: true, key }, corsHeaders);
   }
 
   return jsonResponse({ error: 'Invalid R2 action' }, { status: 400, headers: corsHeaders });
 }
 
-/* -------------------------------------------------------- R2 multipart */
+/* ------------------------------------------------------------------- B2 */
+
+/**
+ * Backblaze B2 - the storage for the user uploads.
+ *
+ * The user uploads the unsigned IPAs and the dylibs here, because they are
+ * the big disposable files. The approved games stay in R2.
+ *
+ * B2 is talked to with its S3 compatible API, so the same SigV4 code as for
+ * R2 is used. The bucket is private: nothing is served from a public URL,
+ * the browser only gets short lived signed URLs.
+ */
+async function handleB2(request, env, path, corsHeaders) {
+  const url = new URL(request.url);
+  const action = path.replace('/api/b2/', '');
+  const target = b2Target(env);
+
+  if (!targetConfigured(target)) {
+    return jsonResponse(
+      { error: 'B2 is not configured. Set B2_ACCESS_KEY_ID and B2_SECRET_ACCESS_KEY.' },
+      { status: 500, headers: corsHeaders }
+    );
+  }
+
+  // GET /api/b2/presign?key=...&action=put|get&expires=3600
+  if (action === 'presign') {
+    const key = url.searchParams.get('key');
+    const actionType = url.searchParams.get('action') || 'put';
+    const expires = Math.min(parseInt(url.searchParams.get('expires') || '3600', 10), 604800);
+
+    if (!key) {
+      return jsonResponse({ error: 'key parameter required' }, { status: 400, headers: corsHeaders });
+    }
+
+    try {
+      const signedUrl = await createPresignedUrl(target, key, actionType, expires);
+      return jsonResponse({ url: signedUrl, key, action: actionType, expires }, corsHeaders);
+    } catch (e) {
+      return jsonResponse({ error: e.message }, { status: 500, headers: corsHeaders });
+    }
+  }
+
+  // GET /api/b2/list?prefix=...&limit=100
+  if (action === 'list') {
+    const prefix = url.searchParams.get('prefix') || '';
+    const limit = parseInt(url.searchParams.get('limit') || '100', 10);
+    const cursor = url.searchParams.get('cursor');
+
+    const objects = await listB2Objects(target, prefix, limit, cursor);
+    return jsonResponse(objects, corsHeaders);
+  }
+
+  // DELETE /api/b2/delete?key=...
+  if (action === 'delete' && request.method === 'DELETE') {
+    const key = url.searchParams.get('key');
+    if (!key) {
+      return jsonResponse({ error: 'key parameter required' }, { status: 400, headers: corsHeaders });
+    }
+    const ok = await deleteB2Object(target, key);
+    if (!ok) {
+      return jsonResponse({ error: 'Could not delete the object' }, { status: 502, headers: corsHeaders });
+    }
+    return jsonResponse({ success: true, key }, corsHeaders);
+  }
+
+  // POST /api/b2/upload?key=... - small files straight through the Worker.
+  // Workers cap the request body at 100 MB, so the big IPAs use the
+  // multipart endpoints below.
+  if (action === 'upload' && request.method === 'POST') {
+    const key = url.searchParams.get('key');
+    if (!key) {
+      return jsonResponse({ error: 'key parameter required' }, { status: 400, headers: corsHeaders });
+    }
+    if (!request.body) {
+      return jsonResponse({ error: 'request body required' }, { status: 400, headers: corsHeaders });
+    }
+    const bytes = new Uint8Array(await request.arrayBuffer());
+    const result = await s3Request(
+      target, 'PUT', key, [], bytes,
+      { 'Content-Type': request.headers.get('Content-Type') || 'application/octet-stream' }
+    );
+    if (!result.ok) {
+      return jsonResponse({ error: `B2 upload failed: ${result.error}` }, { status: 502, headers: corsHeaders });
+    }
+    return jsonResponse({ success: true, key }, corsHeaders);
+  }
+
+  // GET /api/b2/object?key=... - stream an object through the Worker.
+  // Used as the download fallback for the signing runner.
+  if (action === 'object' && request.method === 'GET') {
+    const key = url.searchParams.get('key');
+    if (!key) {
+      return jsonResponse({ error: 'key parameter required' }, { status: 400, headers: corsHeaders });
+    }
+    const range = request.headers.get('Range');
+    const resp = await signedFetch(target, 'GET', key, [], range ? { Range: range } : {});
+    if (!resp.ok) {
+      const text = await resp.text();
+      return jsonResponse({ error: `B2 download failed: ${text.slice(0, 300)}` }, { status: resp.status, headers: corsHeaders });
+    }
+    const headers = new Headers(corsHeaders);
+    headers.set('Content-Type', resp.headers.get('Content-Type') || 'application/octet-stream');
+    headers.set('Accept-Ranges', 'bytes');
+    headers.set('Cache-Control', 'no-cache');
+    if (resp.headers.get('Content-Range')) headers.set('Content-Range', resp.headers.get('Content-Range'));
+    if (resp.headers.get('Content-Length')) headers.set('Content-Length', resp.headers.get('Content-Length'));
+    return new Response(resp.body, { status: 200, headers });
+  }
+
+  // ---------------------------------------------------------------------
+  // Multipart upload - used for the IPAs, which are bigger than the
+  // 100 MB body limit of a Worker request.
+  //
+  //   POST   /api/b2/multipart/init?key=...        -> { uploadId, key, partSize, partCount, urls }
+  //   POST   /api/b2/multipart/presign?key=...&uploadId=...&from=1&count=20
+  //                                                -> { urls: [{ partNumber, url }] }
+  //   POST   /api/b2/multipart/complete?key=...&uploadId=...  body: { parts: [...] }
+  //   DELETE /api/b2/multipart/abort?key=...&uploadId=...
+  //   POST   /api/b2/multipart/abort?key=...&uploadId=...  (same thing, so
+  //           the browser can send it with sendBeacon when the page closes)
+  // ---------------------------------------------------------------------
+  if (action === 'multipart/init' && request.method === 'POST') {
+    const key = url.searchParams.get('key');
+    if (!key) {
+      return jsonResponse({ error: 'key parameter required' }, { status: 400, headers: corsHeaders });
+    }
+    const contentType = url.searchParams.get('contentType') || 'application/octet-stream';
+    const size = parseInt(url.searchParams.get('size') || '0', 10);
+
+    const uploadId = await createMultipartUpload(target, key, contentType);
+    if (!uploadId) {
+      return jsonResponse({ error: 'Could not start the multipart upload' }, { status: 502, headers: corsHeaders });
+    }
+
+    // 8 MiB per part: above the 5 MiB minimum that R2 and B2 ask for on
+    // every part except the last, and small enough for a smooth progress bar.
+    const requestedPartSize = parseInt(url.searchParams.get('partSize') || '0', 10);
+    const partSize = requestedPartSize >= 5 * 1024 * 1024
+      ? requestedPartSize
+      : 8 * 1024 * 1024;
+    const partCount = size > 0 ? Math.ceil(size / partSize) : 1;
+
+    const urls = await presignUploadParts(target, key, uploadId, 1, Math.min(20, partCount));
+
+    return jsonResponse({ uploadId, key, partSize, partCount, urls }, corsHeaders);
+  }
+
+  if (action === 'multipart/presign' && request.method === 'POST') {
+    const key = url.searchParams.get('key');
+    const uploadId = url.searchParams.get('uploadId');
+    if (!key || !uploadId) {
+      return jsonResponse({ error: 'key and uploadId are required' }, { status: 400, headers: corsHeaders });
+    }
+    const from = parseInt(url.searchParams.get('from') || '1', 10);
+    const count = Math.min(100, parseInt(url.searchParams.get('count') || '20', 10));
+    const urls = await presignUploadParts(target, key, uploadId, from, count);
+    return jsonResponse({ urls }, corsHeaders);
+  }
+
+  if (action === 'multipart/complete' && request.method === 'POST') {
+    const key = url.searchParams.get('key');
+    const uploadId = url.searchParams.get('uploadId');
+    if (!key || !uploadId) {
+      return jsonResponse({ error: 'key and uploadId are required' }, { status: 400, headers: corsHeaders });
+    }
+    const body = await request.json();
+    const parts = Array.isArray(body.parts) ? body.parts : [];
+    if (!parts.length) {
+      return jsonResponse({ error: 'parts are required' }, { status: 400, headers: corsHeaders });
+    }
+    parts.sort((a, b) => a.partNumber - b.partNumber);
+    const ok = await completeMultipartUpload(target, key, uploadId, parts);
+    if (!ok) {
+      return jsonResponse({ error: 'Could not complete the multipart upload' }, { status: 502, headers: corsHeaders });
+    }
+    return jsonResponse({ success: true, key }, corsHeaders);
+  }
+
+  if (action === 'multipart/abort' && (request.method === 'DELETE' || request.method === 'POST')) {
+    const key = url.searchParams.get('key');
+    const uploadId = url.searchParams.get('uploadId');
+    if (!key || !uploadId) {
+      return jsonResponse({ error: 'key and uploadId are required' }, { status: 400, headers: corsHeaders });
+    }
+    await abortMultipartUpload(target, key, uploadId);
+    return jsonResponse({ success: true, key }, corsHeaders);
+  }
+
+  return jsonResponse({ error: 'Invalid B2 action' }, { status: 400, headers: corsHeaders });
+}
+
+/**
+ * List the objects in a B2 bucket (ListObjectsV2).
+ *
+ * The R2 binding cannot be used for B2, so the objects are read through the
+ * S3 API and the XML answer is parsed here.
+ */
+async function listB2Objects(target, prefix, limit, cursor) {
+  const objects = [];
+  let token = cursor;
+  let truncated = false;
+  let nextToken = null;
+
+  const maxKeys = Math.min(1000, Math.max(1, limit || 100));
+
+  do {
+    const pairs = [['list-type', '2'], ['max-keys', String(maxKeys)]];
+    if (prefix) pairs.push(['prefix', prefix]);
+    if (token) pairs.push(['continuation-token', token]);
+
+    const result = await s3Request(target, 'GET', '', pairs, '', {});
+    if (!result.ok) {
+      console.error('B2 list failed:', result.error);
+      return { objects, truncated: false, cursor: null, error: result.error };
+    }
+
+    const body = result.body || '';
+    const re = /<Contents>([\s\S]*?)<\/Contents>/g;
+    let match;
+    while ((match = re.exec(body)) !== null) {
+      const block = match[1];
+      const key = /<Key>([\s\S]*?)<\/Key>/.exec(block);
+      if (!key) continue;
+      const size = /<Size>([\s\S]*?)<\/Size>/.exec(block);
+      const etag = /<ETag>([\s\S]*?)<\/ETag>/.exec(block);
+      const uploaded = /<LastModified>([\s\S]*?)<\/LastModified>/.exec(block);
+      objects.push({
+        key: decodeXml(key[1]),
+        size: size ? Number(size[1]) : 0,
+        etag: etag ? decodeXml(etag[1]) : '',
+        uploaded: uploaded ? uploaded[1] : '',
+      });
+    }
+
+    const isTruncated = /<IsTruncated>([\s\S]*?)<\/IsTruncated>/.exec(body);
+    truncated = !!(isTruncated && isTruncated[1].trim().toLowerCase() === 'true');
+    const next = /<NextContinuationToken>([\s\S]*?)<\/NextContinuationToken>/.exec(body);
+    nextToken = next ? next[1] : null;
+    token = nextToken;
+  } while (truncated && token && objects.length < maxKeys);
+
+  return {
+    objects: objects.slice(0, maxKeys),
+    truncated,
+    cursor: truncated ? nextToken : null,
+  };
+}
+
+/** Delete one object from B2. */
+async function deleteB2Object(target, key) {
+  const result = await s3Request(target, 'DELETE', key, [], '', {});
+  return result.ok;
+}
+
+/**
+ * A signed GET that returns the raw Response, so the body can be streamed
+ * back to the caller instead of being read into a string.
+ */
+async function signedFetch(target, method, key, pairs, extraHeaders) {
+  if (!targetConfigured(target)) {
+    return new Response('B2 is not configured', { status: 500 });
+  }
+  const accessKeyId = target.accessKeyId;
+  const secretAccessKey = target.secretAccessKey;
+  const region = target.region;
+  const service = 's3';
+  const algorithm = 'AWS4-HMAC-SHA256';
+
+  const host = new URL(target.endpoint).host;
+  const canonicalUri = key
+    ? `/${target.bucket}/${key.split('/').map(awsEncode).join('/')}`
+    : target.listUri;
+  const canonicalQuery = canonicalQueryString(pairs);
+  const payloadHash = await sha256Hex('');
+  const dateStamp = new Date().toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
+
+  const headerMap = {
+    'host': host,
+    'x-amz-content-sha256': payloadHash,
+    'x-amz-date': dateStamp,
+  };
+  for (const [name, value] of Object.entries(extraHeaders || {})) {
+    headerMap[name.toLowerCase()] = value;
+  }
+  const signedHeaderNames = Object.keys(headerMap).sort();
+  const canonicalHeaders = signedHeaderNames.map((n) => `${n}:${headerMap[n]}\n`).join('');
+  const signedHeaders = signedHeaderNames.join(';');
+
+  const canonicalRequest = `${method}\n${canonicalUri}\n${canonicalQuery}\n${canonicalHeaders}\n${signedHeaders}\n${payloadHash}`;
+  const shortDate = dateStamp.slice(0, 8);
+  const credentialScope = `${shortDate}/${region}/${service}/aws4_request`;
+  const stringToSign = `${algorithm}\n${dateStamp}\n${credentialScope}\n${await sha256Hex(canonicalRequest)}`;
+
+  const kDate = await hmac('AWS4' + secretAccessKey, shortDate);
+  const kRegion = await hmac(kDate, region);
+  const kService = await hmac(kRegion, service);
+  const kSigning = await hmac(kService, 'aws4_request');
+  const signature = toHex(await hmac(kSigning, stringToSign));
+
+  const authorization =
+    `${algorithm} Credential=${accessKeyId}/${credentialScope}, ` +
+    `SignedHeaders=${signedHeaders}, Signature=${signature}`;
+
+  const headers = { ...headerMap, 'Authorization': authorization };
+  delete headers.host;
+
+  const url = `${target.endpoint}${canonicalUri}${canonicalQuery ? `?${canonicalQuery}` : ''}`;
+  return fetch(url, { method, headers });
+}
+
+/* --------------------------------------------------------------- storage */
+
+/**
+ * GET /api/storage - how much space is used where.
+ *
+ * R2 holds the approved games, B2 holds the user uploads. Both are shown
+ * with their free tier so the page can point out when a bucket is running
+ * full.
+ */
+async function handleStorage(request, env, corsHeaders) {
+  const r2 = await r2Usage(env);
+  const b2 = await b2Usage(env);
+  return jsonResponse({ r2, b2, freeTierBytes: FREE_TIER_BYTES }, corsHeaders);
+}
+
+/** How much of the R2 bucket is used by the published games. */
+async function r2Usage(env) {
+  const bucket = env.R2_BUCKET;
+  const usage = {
+    configured: !!bucket,
+    bucket: env.R2_BUCKET_NAME || 'korridor-private',
+    bytes: 0,
+    objects: 0,
+    games: 0,
+    gamesBytes: 0,
+    error: '',
+  };
+  if (!bucket) return usage;
+
+  try {
+    let cursor;
+    for (let round = 0; round < 10; round++) {
+      const listed = await bucket.list({ limit: 1000, cursor });
+      for (const object of listed.objects || []) {
+        usage.bytes += object.size || 0;
+        usage.objects++;
+        if (object.key.startsWith('signed/')) {
+          usage.games++;
+          usage.gamesBytes += object.size || 0;
+        }
+      }
+      if (!listed.truncated || !listed.cursor) break;
+      cursor = listed.cursor;
+    }
+  } catch (e) {
+    usage.error = e.message;
+  }
+  return usage;
+}
+
+/** How much of the B2 bucket is used by the user uploads. */
+async function b2Usage(env) {
+  const target = b2Target(env);
+  const usage = {
+    configured: targetConfigured(target),
+    bucket: target.bucket,
+    region: target.region,
+    bytes: 0,
+    objects: 0,
+    ipas: 0,
+    ipasBytes: 0,
+    dylibs: 0,
+    dylibsBytes: 0,
+    error: '',
+  };
+  if (!usage.configured) return usage;
+
+  try {
+    let cursor;
+    for (let round = 0; round < 20; round++) {
+      const listed = await listB2Objects(target, '', 1000, cursor);
+      if (listed.error) {
+        usage.error = listed.error;
+        break;
+      }
+      for (const object of listed.objects) {
+        usage.bytes += object.size || 0;
+        usage.objects++;
+        if (object.key.startsWith('uploads/ipas/')) {
+          usage.ipas++;
+          usage.ipasBytes += object.size || 0;
+        } else if (object.key.startsWith('uploads/dylibs/')) {
+          usage.dylibs++;
+          usage.dylibsBytes += object.size || 0;
+        }
+      }
+      if (!listed.truncated || !listed.cursor) break;
+      cursor = listed.cursor;
+    }
+  } catch (e) {
+    usage.error = e.message;
+  }
+  return usage;
+}
+
+/* --------------------------------------------------------- S3 (R2 + B2) */
+
+/**
+ * The two storage backends are both talked to with the S3 API, so one
+ * implementation covers Cloudflare R2 and Backblaze B2.
+ *
+ * R2:
+ *   endpoint  https://<account-id>.r2.cloudflarestorage.com
+ *   region    auto
+ * B2:
+ *   endpoint  https://s3.<region>.backblazeb2.com   (e.g. us-west-004)
+ *   region    <region>
+ */
+function r2Target(env) {
+  const accountId = env.R2_ACCOUNT_ID;
+  return {
+    label: 'R2',
+    bucket: env.R2_BUCKET_NAME || 'korridor-private',
+    endpoint: accountId ? `https://${accountId}.r2.cloudflarestorage.com` : '',
+    region: 'auto',
+    accessKeyId: env.R2_ACCESS_KEY_ID,
+    secretAccessKey: env.R2_SECRET_ACCESS_KEY,
+    // R2 is happy with the trailing slash on a bucket level request.
+    listUri: accountId ? `/${env.R2_BUCKET_NAME || 'korridor-private'}/` : '',
+  };
+}
+
+function b2Target(env) {
+  const region = env.B2_REGION || 'us-west-004';
+  const bucket = env.B2_BUCKET_NAME || 'korridor-uploads';
+  const endpoint = (env.B2_S3_ENDPOINT || `https://s3.${region}.backblazeb2.com`).replace(/\/$/, '');
+  return {
+    label: 'B2',
+    bucket,
+    endpoint,
+    region,
+    accessKeyId: env.B2_ACCESS_KEY_ID,
+    secretAccessKey: env.B2_SECRET_ACCESS_KEY,
+    // The B2 gateway signs a bucket level request without the trailing slash.
+    listUri: `/${bucket}`,
+  };
+}
+
+function targetConfigured(target) {
+  return !!(target && target.endpoint && target.accessKeyId && target.secretAccessKey);
+}
 
 /**
  * Sign an S3 API request with SigV4 header authentication.
@@ -344,24 +882,24 @@ async function handleR2(request, env, path, corsHeaders) {
  * to PUT the parts itself; the R2 binding's multipart handles cannot be
  * addressed from outside the Worker.
  */
-async function s3Request(env, bucketName, method, key, pairs, body, extraHeaders) {
-  const accountId = env.R2_ACCOUNT_ID;
-  const accessKeyId = env.R2_ACCESS_KEY_ID;
-  const secretAccessKey = env.R2_SECRET_ACCESS_KEY;
-  const region = 'auto';
+async function s3Request(target, method, key, pairs, body, extraHeaders) {
+  const accessKeyId = target.accessKeyId;
+  const secretAccessKey = target.secretAccessKey;
+  const region = target.region;
   const service = 's3';
   const algorithm = 'AWS4-HMAC-SHA256';
 
-  if (!accountId || !accessKeyId || !secretAccessKey) {
-    return { ok: false, error: 'R2 credentials are not configured' };
+  if (!targetConfigured(target)) {
+    return { ok: false, error: `${target.label} credentials are not configured` };
   }
 
-  const host = `${accountId}.r2.cloudflarestorage.com`;
-  const endpoint = `https://${host}`;
-  const canonicalUri = `/${bucketName}/${key.split('/').map(awsEncode).join('/')}`;
+  const host = new URL(target.endpoint).host;
+  const canonicalUri = key
+    ? `/${target.bucket}/${key.split('/').map(awsEncode).join('/')}`
+    : target.listUri;
   const canonicalQuery = canonicalQueryString(pairs);
-  const payload = body === undefined || body === null ? '' : String(body);
-  const payloadHash = await sha256Hex(payload);
+  const payloadBytes = toBytes(body);
+  const payloadHash = await sha256Hex(payloadBytes);
   const dateStamp = new Date().toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
 
   // Every header that is signed must be listed in signedHeaders, sorted.
@@ -395,11 +933,11 @@ async function s3Request(env, bucketName, method, key, pairs, body, extraHeaders
   const headers = { ...headerMap, 'Authorization': authorization };
   delete headers.host; // fetch sets the Host header itself
 
-  const url = `${endpoint}${canonicalUri}${canonicalQuery ? `?${canonicalQuery}` : ''}`;
+  const url = `${target.endpoint}${canonicalUri}${canonicalQuery ? `?${canonicalQuery}` : ''}`;
   const resp = await fetch(url, {
     method,
     headers,
-    body: method === 'GET' || method === 'DELETE' ? undefined : payload,
+    body: method === 'GET' || method === 'DELETE' ? undefined : payloadBytes,
   });
   const text = await resp.text();
   if (!resp.ok) {
@@ -408,9 +946,19 @@ async function s3Request(env, bucketName, method, key, pairs, body, extraHeaders
   return { ok: true, status: resp.status, body: text };
 }
 
-async function createMultipartUpload(env, bucketName, key, contentType) {
+/** Turn a request body into bytes so it can be hashed and sent as-is. */
+function toBytes(body) {
+  if (body === undefined || body === null) return new Uint8Array(0);
+  if (typeof body === 'string') return new TextEncoder().encode(body);
+  if (body instanceof Uint8Array) return body;
+  if (body instanceof ArrayBuffer) return new Uint8Array(body);
+  if (ArrayBuffer.isView(body)) return new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
+  return new TextEncoder().encode(String(body));
+}
+
+async function createMultipartUpload(target, key, contentType) {
   const result = await s3Request(
-    env, bucketName, 'POST', key, [['uploads', '']], '', { 'Content-Type': contentType }
+    target, 'POST', key, [['uploads', '']], '', { 'Content-Type': contentType }
   );
   if (!result.ok) {
     console.error('CreateMultipartUpload failed:', result.error);
@@ -420,7 +968,7 @@ async function createMultipartUpload(env, bucketName, key, contentType) {
   return match ? match[1] : null;
 }
 
-async function completeMultipartUpload(env, bucketName, key, uploadId, parts) {
+async function completeMultipartUpload(target, key, uploadId, parts) {
   const xml =
     '<CompleteMultipartUpload>' +
     parts
@@ -428,7 +976,7 @@ async function completeMultipartUpload(env, bucketName, key, uploadId, parts) {
       .join('') +
     '</CompleteMultipartUpload>';
   const result = await s3Request(
-    env, bucketName, 'POST', key, [['uploadId', uploadId]], xml,
+    target, 'POST', key, [['uploadId', uploadId]], xml,
     { 'Content-Type': 'application/xml' }
   );
   if (!result.ok) {
@@ -438,9 +986,9 @@ async function completeMultipartUpload(env, bucketName, key, uploadId, parts) {
   return true;
 }
 
-async function abortMultipartUpload(env, bucketName, key, uploadId) {
+async function abortMultipartUpload(target, key, uploadId) {
   const result = await s3Request(
-    env, bucketName, 'DELETE', key, [['uploadId', uploadId]], '', {}
+    target, 'DELETE', key, [['uploadId', uploadId]], '', {}
   );
   return result.ok;
 }
@@ -451,12 +999,12 @@ async function abortMultipartUpload(env, bucketName, key, uploadId) {
  * The parts of an open upload still take up space in the bucket, so the
  * cleanup job aborts the ones that are left over.
  */
-async function listMultipartUploads(env, bucketName, prefix) {
+async function listMultipartUploads(target, prefix) {
   const pairs = [];
   if (prefix) pairs.push(['prefix', prefix]);
   pairs.push(['uploads', '']);
 
-  const result = await s3Request(env, bucketName, 'GET', '', pairs, '', {});
+  const result = await s3Request(target, 'GET', '', pairs, '', {});
   if (!result.ok) {
     console.error('ListMultipartUploads failed:', result.error);
     return [];
@@ -498,15 +1046,15 @@ function decodeXml(value) {
 /**
  * Presign a batch of UploadPart URLs.
  *
- * The browser can then PUT the parts straight to R2 without the Worker
+ * The browser can then PUT the parts straight to R2 or B2 without the Worker
  * seeing a single byte of the file.
  */
-async function presignUploadParts(env, bucketName, key, uploadId, from, count) {
+async function presignUploadParts(target, key, uploadId, from, count) {
   const urls = [];
   const now = new Date();
   const dateStamp = now.toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
   const shortDate = dateStamp.slice(0, 8);
-  const credential = `${env.R2_ACCESS_KEY_ID}/${shortDate}/auto/s3/aws4_request`;
+  const credential = `${target.accessKeyId}/${shortDate}/${target.region}/s3/aws4_request`;
 
   for (let i = 0; i < count; i++) {
     const partNumber = from + i;
@@ -530,14 +1078,14 @@ async function presignUploadParts(env, bucketName, key, uploadId, from, count) {
       encodeQueryPairs(operationParams) + '&' + encodeQueryPairs(authParams);
 
     const signature = await signPresignedQuery(
-      env, bucketName, key, 'PUT', [...operationParams, ...authParams], dateStamp
+      target, key, 'PUT', [...operationParams, ...authParams], dateStamp
     );
 
     urls.push({
       partNumber,
       url:
-        `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com/` +
-        `${bucketName}/${key.split('/').map(awsEncode).join('/')}` +
+        `${target.endpoint}/` +
+        `${target.bucket}/${key.split('/').map(awsEncode).join('/')}` +
         `?${queryString}&X-Amz-Signature=${signature}`,
     });
   }
@@ -572,12 +1120,12 @@ function canonicalQueryString(pairs) {
  * parameters sorted by name; the order they appear in the URL does not
  * matter.
  */
-async function signPresignedQuery(env, bucketName, key, method, pairs, dateStamp) {
+async function signPresignedQuery(target, key, method, pairs, dateStamp) {
   const algorithm = 'AWS4-HMAC-SHA256';
-  const region = 'auto';
+  const region = target.region;
   const service = 's3';
-  const host = `${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`;
-  const canonicalUri = `/${bucketName}/${key.split('/').map(awsEncode).join('/')}`;
+  const host = new URL(target.endpoint).host;
+  const canonicalUri = `/${target.bucket}/${key.split('/').map(awsEncode).join('/')}`;
 
   const canonicalQuery = canonicalQueryString(pairs);
   const canonicalHeaders = `host:${host}\n`;
@@ -587,7 +1135,7 @@ async function signPresignedQuery(env, bucketName, key, method, pairs, dateStamp
   const credentialScope = `${shortDate}/${region}/${service}/aws4_request`;
   const stringToSign = `${algorithm}\n${dateStamp}\n${credentialScope}\n${await sha256Hex(canonicalRequest)}`;
 
-  const kDate = await hmac('AWS4' + env.R2_SECRET_ACCESS_KEY, shortDate);
+  const kDate = await hmac('AWS4' + target.secretAccessKey, shortDate);
   const kRegion = await hmac(kDate, region);
   const kService = await hmac(kRegion, service);
   const kSigning = await hmac(kService, 'aws4_request');
@@ -681,7 +1229,7 @@ async function handleAdmin(request, env, path, corsHeaders) {
     }
     const name = body.name ? String(body.name).slice(0, 80) : '';
 
-    const state = await readPublishedState(bucket, true);
+    const state = await readPublishedState(bucket);
 
     if (decision === 'approve') {
       state[id] = { publishedAt: new Date().toISOString(), name };
@@ -1172,14 +1720,14 @@ async function handleGitHub(request, env, path, corsHeaders) {
   return jsonResponse({ error: 'Invalid GitHub action' }, { status: 400, headers: corsHeaders });
 }
 
-// R2 Presigned URL Generation (AWS SigV4)
-async function createPresignedUrl(bucketName, key, action, expires, env) {
-  const accountId = env.R2_ACCOUNT_ID || 'ACCOUNT_ID_NOT_SET';
-  const accessKeyId = env.R2_ACCESS_KEY_ID || 'ACCESS_KEY_NOT_SET';
-  const secretAccessKey = env.R2_SECRET_ACCESS_KEY || 'SECRET_KEY_NOT_SET';
-  const region = 'auto';
-
-  const endpoint = `https://${accountId}.r2.cloudflarestorage.com`;
+// Presigned URL generation (AWS SigV4) - works for R2 and B2
+async function createPresignedUrl(target, key, action, expires) {
+  if (!targetConfigured(target)) {
+    throw new Error(`${target.label} credentials are not configured`);
+  }
+  const accessKeyId = target.accessKeyId;
+  const secretAccessKey = target.secretAccessKey;
+  const region = target.region;
   const service = 's3';
   const algorithm = 'AWS4-HMAC-SHA256';
   const now = new Date();
@@ -1189,9 +1737,10 @@ async function createPresignedUrl(bucketName, key, action, expires, env) {
   const method = action === 'get' ? 'GET' : 'PUT';
   // SigV4 canonical URI: URI-encode each path segment but keep '/' unencoded.
   // encodeURIComponent() on the whole key would produce %2F and break the signature.
-  const canonicalUri = `/${bucketName}/${key.split('/').map(encodeURIComponent).join('/')}`;
+  const canonicalUri = `/${target.bucket}/${key.split('/').map(awsEncode).join('/')}`;
   const canonicalQueryString = `X-Amz-Algorithm=${algorithm}&X-Amz-Credential=${encodeURIComponent(`${accessKeyId}/${shortDate}/${region}/${service}/aws4_request`)}&X-Amz-Date=${dateStamp}&X-Amz-Expires=${expires}&X-Amz-SignedHeaders=host`;
-  const canonicalHeaders = `host:${accountId}.r2.cloudflarestorage.com\n`;
+  const host = new URL(target.endpoint).host;
+  const canonicalHeaders = `host:${host}\n`;
   const signedHeaders = 'host';
   const payloadHash = 'UNSIGNED-PAYLOAD';
 
@@ -1209,8 +1758,7 @@ async function createPresignedUrl(bucketName, key, action, expires, env) {
 
   const authorization = `${algorithm} Credential=${accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signatureHex}`;
 
-  const signedUrl = `${endpoint}${canonicalUri}?${canonicalQueryString}&X-Amz-Signature=${signatureHex}`;
-  return signedUrl;
+  return `${target.endpoint}${canonicalUri}?${canonicalQueryString}&X-Amz-Signature=${signatureHex}`;
 }
 
 async function listR2Objects(bucket, prefix, limit, cursor, env) {

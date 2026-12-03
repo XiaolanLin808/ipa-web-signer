@@ -239,6 +239,29 @@ details[open]>summary{margin-bottom:12px}
     <div id="jobsList" class="code-block" data-i18n="signer.loading">Loading...</div>
   </div>
 </section>
+
+<section id="storageSection">
+  <h2 data-i18n="signer.storage">Storage</h2>
+  <div class="card">
+    <div class="file-row">
+      <div class="file-info">
+        <span class="file-name" data-i18n="signer.storageR2">R2 - published games</span>
+        <span class="file-meta" id="r2StorageMeta" data-i18n="signer.storageLoading">Loading...</span>
+      </div>
+      <span class="file-meta" id="r2StorageBytes">-</span>
+    </div>
+    <div class="progress-track"><div class="progress-bar" id="r2StorageBar" style="width:0%"></div></div>
+    <div class="file-row" style="margin-top:14px">
+      <div class="file-info">
+        <span class="file-name" data-i18n="signer.storageB2">B2 - your uploads</span>
+        <span class="file-meta" id="b2StorageMeta" data-i18n="signer.storageLoading">Loading...</span>
+      </div>
+      <span class="file-meta" id="b2StorageBytes">-</span>
+    </div>
+    <div class="progress-track"><div class="progress-bar" id="b2StorageBar" style="width:0%"></div></div>
+    <div class="hint" data-i18n="signer.storageHint">Free tier: 10 GB each. IPAs that were never signed are removed after 24 hours.</div>
+  </div>
+</section>
 </main>
 
 <div class="toast" id="toast" style="display:none"></div>
@@ -291,6 +314,17 @@ var SIGNER_I18N = {
     'signer.loading': 'Loading...',
     'signer.noJobs': 'No jobs found. Start a signing job to see it here.',
     'signer.viewLogs': 'View Logs',
+    'signer.storage': 'Storage',
+    'signer.storageR2': 'R2 - published games',
+    'signer.storageB2': 'B2 - your uploads',
+    'signer.storageLoading': 'Loading...',
+    'signer.storageGames': 'published games',
+    'signer.storageObjects': 'objects',
+    'signer.storageIpa': 'IPA',
+    'signer.storageDylib': 'dylib',
+    'signer.storageFailed': 'Storage could not be read',
+    'signer.storageNotConfigured': 'not configured',
+    'signer.storageHint': 'Free tier: 10 GB each. IPAs that were never signed are removed after 24 hours.',
     'signer.scriptCopied': 'Script copied',
     'signer.loadFailed': 'Failed to load data',
     'signer.jobStarted': 'Signing job started - request ',
@@ -362,6 +396,17 @@ var SIGNER_I18N = {
     'signer.loading': '加载中…',
     'signer.noJobs': '暂无任务。发起一个签名任务后将在此显示。',
     'signer.viewLogs': '查看日志',
+    'signer.storage': '存储',
+    'signer.storageR2': 'R2 - 已发布游戏',
+    'signer.storageB2': 'B2 - 你的上传',
+    'signer.storageLoading': '加载中…',
+    'signer.storageGames': '个已发布游戏',
+    'signer.storageObjects': '个对象',
+    'signer.storageIpa': '个 IPA',
+    'signer.storageDylib': '个 dylib',
+    'signer.storageFailed': '无法读取存储信息',
+    'signer.storageNotConfigured': '未配置',
+    'signer.storageHint': '免费额度各 10 GB。从未签名的 IPA 会在 24 小时后自动删除。',
     'signer.scriptCopied': '脚本已复制',
     'signer.loadFailed': '加载数据失败',
     'signer.jobStarted': '签名任务已启动 - 请求号 ',
@@ -482,6 +527,7 @@ if (typeof I18N === 'undefined') {
     if (typeof renderUploadState === 'function') renderUploadState();
     if (typeof renderJobs === 'function') renderJobs();
     if (typeof updateDylibSelect === 'function') updateDylibSelect();
+    if (typeof renderStorage === 'function' && state.storage) renderStorage(state.storage);
     closeLangMenu();
   };
 
@@ -520,13 +566,14 @@ if(window.parent!==window)document.documentElement.classList.add('embedded');
 // nobody can change it from the page.
 const CERT_ID="24";
 const state={
-  ipaR2Key:null,
+  ipaB2Key:null,
   ipaFileName:"",
   ipaSize:0,
   uploadStatus:"idle",
   dylibs:[],
-  dylibR2Key:null,
-  jobs:[]
+  dylibB2Key:null,
+  jobs:[],
+  storage:null
 };
 // How many part URLs the Worker hands out per request.
 const URL_BATCH=20;
@@ -535,13 +582,14 @@ const PART_CONCURRENCY=3;
 // How often a single part is retried before the whole upload is given up.
 const PART_RETRIES=4;
 
-async function r2Request(path,opts={}){
+// The user uploads live in Backblaze B2, the published games live in R2.
+async function b2Request(path,opts={}){
   const res=await fetch(CONFIG.workerUrl+path,{headers:{'Content-Type':'application/json'},...opts});
   if(!res.ok)throw new Error(await res.text());
   return res.json();
 }
-async function r2List(prefix=''){
-  return r2Request(`/r2/list?prefix=${encodeURIComponent(prefix)}&limit=1000`);
+async function b2List(prefix=''){
+  return b2Request(`/b2/list?prefix=${encodeURIComponent(prefix)}&limit=1000`);
 }
 async function githubRequest(path,opts={}){
   const res=await fetch(`${CONFIG.workerUrl}/github${path}`,{headers:{'Content-Type':'application/json'},...opts});
@@ -658,18 +706,18 @@ function xhrPut(url,blob,onProgress){
   });
 }
 /**
- * Upload a file straight to R2 with a multipart upload.
+ * Upload a file straight to B2 with a multipart upload.
  *
- * The browser asks the worker for signed part URLs and puts the parts to R2
+ * The browser asks the worker for signed part URLs and puts the parts to B2
  * itself, so the file never travels through the worker.
  */
-async function uploadToR2(file,requestedKey,onProgress){
+async function uploadToB2(file,requestedKey,onProgress){
   const initQuery=new URLSearchParams({
     key:requestedKey,
     size:String(file.size),
     contentType:file.type||'application/octet-stream'
   });
-  const initRes=await fetch(`${CONFIG.workerUrl}/r2/multipart/init?${initQuery.toString()}`,{method:'POST'});
+  const initRes=await fetch(`${CONFIG.workerUrl}/b2/multipart/init?${initQuery.toString()}`,{method:'POST'});
   if(!initRes.ok)throw new Error(t('signer.uploadFailedPrefix')+initRes.status);
   const init=await initRes.json();
   if(!init.uploadId)throw new Error(t('signer.uploadFailedPrefix')+t('signer.errNoUploadId'));
@@ -703,7 +751,7 @@ async function uploadToR2(file,requestedKey,onProgress){
       from:String(from),
       count:String(URL_BATCH)
     });
-    const res=await fetch(`${CONFIG.workerUrl}/r2/multipart/presign?${q.toString()}`,{method:'POST'});
+    const res=await fetch(`${CONFIG.workerUrl}/b2/multipart/presign?${q.toString()}`,{method:'POST'});
     if(!res.ok){
       const error=new Error(t('signer.uploadFailedPrefix')+res.status);
       error.status=res.status;
@@ -772,7 +820,7 @@ async function uploadToR2(file,requestedKey,onProgress){
     await Promise.all(lanes);
     parts.sort((a,b)=>a.partNumber-b.partNumber);
     const doneQuery=new URLSearchParams({key:key,uploadId:uploadId});
-    const doneRes=await fetch(`${CONFIG.workerUrl}/r2/multipart/complete?${doneQuery.toString()}`,{
+    const doneRes=await fetch(`${CONFIG.workerUrl}/b2/multipart/complete?${doneQuery.toString()}`,{
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({parts:parts})
@@ -790,7 +838,7 @@ async function uploadToR2(file,requestedKey,onProgress){
 }
 function abortUpload(key,uploadId){
   const q=new URLSearchParams({key:key,uploadId:uploadId});
-  const url=`${CONFIG.workerUrl}/r2/multipart/abort?${q.toString()}`;
+  const url=`${CONFIG.workerUrl}/b2/multipart/abort?${q.toString()}`;
   // sendBeacon is the only request that reliably leaves the browser when the
   // page is closed, so it is used to throw the half-finished upload away.
   try{
@@ -805,19 +853,19 @@ function abortUpload(key,uploadId){
 }
 
 /**
- * Upload the unsigned IPA. It is staged under builds/u... and the signing
- * runner deletes that copy again once the signed build is published.
+ * Upload the unsigned IPA. It is staged in B2 under uploads/ipas/ and the
+ * signing runner deletes that copy again once the signed build is published.
  */
 async function uploadIpa(file,onProgress){
-  const key='builds/u'+Date.now().toString(36)+'-'+file.name;
-  return await uploadToR2(file,key,onProgress);
+  const key='uploads/ipas/'+Date.now().toString(36)+'-'+file.name;
+  return await uploadToB2(file,key,onProgress);
 }
 
 async function handleIpaSelected(file){
   state.ipaFileName=file.name;
   state.ipaSize=file.size;
   state.uploadStatus='uploading';
-  state.ipaR2Key=null;
+  state.ipaB2Key=null;
   renderUploadState();
   progressBox.classList.remove('hidden','done','failed');
   progressBar.style.width='0%';
@@ -829,7 +877,7 @@ async function handleIpaSelected(file){
   showToast(t('signer.keepOpen'),'info');
   try{
     const key=await uploadIpa(file,setProgress);
-    state.ipaR2Key=key;
+    state.ipaB2Key=key;
     state.uploadStatus='done';
     finishProgress(true);
     renderUploadState();
@@ -913,10 +961,11 @@ function renderJobs(){
 /* ------------------------------------------------------------------ dylibs */
 async function loadDylibs(){
   try{
-    const {objects}=await r2List('dylibs/');
+    // The dylibs live in B2 under uploads/dylibs/, next to the uploaded IPAs.
+    const {objects}=await b2List('uploads/dylibs/');
     state.dylibs=objects.map(obj=>{
-      const parts=obj.key.split('/');
-      return {id:parts[1],name:parts[1],filename:parts[1],key:obj.key,size:obj.size,uploaded:obj.uploaded};
+      const part=obj.key.split('/').pop();
+      return {id:part,name:part,filename:part,key:obj.key,size:obj.size,uploaded:obj.uploaded};
     });
     updateDylibSelect();
   }catch(e){console.error('Failed to load dylibs:',e);}
@@ -937,7 +986,7 @@ function updateDylibSelect(){
 }
 
 /**
- * Upload a dylib to the bucket so the signing runner can inject it.
+ * Upload a dylib to B2 so the signing runner can inject it.
  *
  * The upload uses the same multipart upload as the IPA. The copy in the
  * bucket is removed again by the workflow once the build is signed.
@@ -959,9 +1008,9 @@ async function uploadDylib(file){
   label.textContent=t('signer.uploading');
   detail.textContent=formatBytes(0)+' / '+formatBytes(file.size);
 
-  const key='dylibs/u'+Date.now().toString(36)+'-'+file.name;
+  const key='uploads/dylibs/'+Date.now().toString(36)+'-'+file.name;
   try{
-    const uploadedKey=await uploadToR2(file,key,function(pctValue,loaded,total){
+    const uploadedKey=await uploadToB2(file,key,function(pctValue,loaded,total){
       bar.style.width=pctValue+'%';
       pct.textContent=pctValue+'%';
       detail.textContent=formatBytes(loaded)+' / '+formatBytes(total);
@@ -988,7 +1037,7 @@ async function uploadDylib(file){
         if(option.value===uploadedKey)option.selected=true;
       }
     }
-    state.dylibR2Key=uploadedKey;
+    state.dylibB2Key=uploadedKey;
     validateSignForm();
     return uploadedKey;
   }catch(err){
@@ -1009,6 +1058,42 @@ document.getElementById('dylibFileInput').addEventListener('change',function(){
   if(file)uploadDylib(file);
 });
 
+/* ---------------------------------------------------------------- storage */
+// How much room is left in R2 (the published games) and in B2 (the user
+// uploads). The bar shows the bucket against the 10 GB free tier.
+function renderStorage(data){
+  state.storage=data;
+  const free=data.freeTierBytes||10*1024*1024*1024;
+  function row(kind,u){
+    const bytes=(u&&u.bytes)||0;
+    const pct=free?Math.min(100,Math.round(bytes/free*100)):0;
+    const meta=document.getElementById(kind+'StorageMeta');
+    const bytesEl=document.getElementById(kind+'StorageBytes');
+    const bar=document.getElementById(kind+'StorageBar');
+    if(bytesEl)bytesEl.textContent=formatBytes(bytes)+' / '+formatBytes(free);
+    if(bar)bar.style.width=pct+'%';
+    if(!meta)return;
+    if(u&&u.error){meta.textContent=t('signer.storageFailed')+': '+u.error;return;}
+    if(!u||u.configured===false){meta.textContent=t('signer.storageNotConfigured');return;}
+    meta.textContent=kind==='r2'
+      ?(u.games||0)+' '+t('signer.storageGames')+' • '+(u.objects||0)+' '+t('signer.storageObjects')
+      :(u.ipas||0)+' '+t('signer.storageIpa')+' • '+(u.dylibs||0)+' '+t('signer.storageDylib')+' • '+(u.objects||0)+' '+t('signer.storageObjects');
+  }
+  row('r2',data.r2);
+  row('b2',data.b2);
+}
+async function loadStorage(){
+  try{
+    renderStorage(await b2Request('/storage'));
+  }catch(e){
+    console.error('Failed to load storage:',e);
+    ['r2','b2'].forEach(function(kind){
+      const meta=document.getElementById(kind+'StorageMeta');
+      if(meta)meta.textContent=t('signer.storageFailed');
+    });
+  }
+}
+
 /* ------------------------------------------------------------- signing form */
 function parseEntitlements(){
   try{
@@ -1023,7 +1108,7 @@ function selectedDylibs(){
 }
 function validateSignForm(){
   const hasFile=!!state.ipaFileName;
-  const hasIpa=!!state.ipaR2Key;
+  const hasIpa=!!state.ipaB2Key;
   const link=ipaLink();
   const bundle=document.getElementById('bundleId').value;
   const version=document.getElementById('version').value;
@@ -1041,7 +1126,7 @@ function validateSignForm(){
   const scriptBox=document.getElementById('signingScript');
   scriptBox.textContent=ready
     ?generateSigningScript({
-        ipaKey:state.ipaR2Key,
+        ipaKey:state.ipaB2Key,
         certKey:'',
         profileKey:'',
         bundleId:document.getElementById('bundleId').value,
@@ -1079,7 +1164,7 @@ document.getElementById('signBtn').addEventListener('click',async function(){
     const requestGames=document.getElementById('requestGames').checked;
     const dylibs=selectedDylibs();
     const signingScript=generateSigningScript({
-      ipaKey:state.ipaR2Key,
+      ipaKey:state.ipaB2Key,
       certKey:'',
       profileKey:'',
       bundleId,
@@ -1094,20 +1179,23 @@ document.getElementById('signBtn').addEventListener('click',async function(){
     });
     const scriptB64=btoa(unescape(encodeURIComponent(signingScript)));
     const requestId=newRequestId();
-    // An uploaded IPA already sits in R2. With a download link the signing
-    // runner fetches it, so the browser can be closed right away.
-    const ipaR2Key=state.ipaR2Key||'';
-    const ipaUrl=ipaR2Key
-      ?`${CONFIG.workerUrl}/r2/object?key=${encodeURIComponent(ipaR2Key)}`
+    // An uploaded IPA already sits in B2 (the user uploads live there). With a
+    // download link the signing runner fetches it, so the browser can be
+    // closed right away.
+    const ipaB2Key=state.ipaB2Key||'';
+    const ipaUrl=ipaB2Key
+      ?`${CONFIG.workerUrl}/b2/object?key=${encodeURIComponent(ipaB2Key)}`
       :ipaLink();
     await triggerWorkflow({
       request_id:requestId,
       signing_script_b64:scriptB64,
-      ipa_r2_key:ipaR2Key,
+      ipa_r2_key:'',
+      ipa_b2_key:ipaB2Key,
       ipa_url:ipaUrl,
       // The dylibs that were uploaded for this build. The runner injects them
       // and removes them from the bucket again.
-      dylib_r2_key:dylibs.map(d=>d.key).join(','),
+      dylib_r2_key:'',
+      dylib_b2_key:dylibs.map(d=>d.key).join(','),
       bundle_id:bundleId||'auto-detect',
       version,
       build_number:build,
@@ -1354,13 +1442,16 @@ async function initSigner(){
   signerReady=true;
   renderUploadState();
   try{
-    await Promise.all([loadJobs(),loadDylibs()]);
+    await Promise.all([loadJobs(),loadDylibs(),loadStorage()]);
   }catch(e){
     console.error(e);
     showToast(t('signer.loadFailed'),'error');
   }
   validateSignForm();
   setInterval(function(){loadJobs().catch(function(){});},15000);
+  // How full the two buckets are does not change every second, so it is read
+  // every five minutes.
+  setInterval(function(){loadStorage();},5*60*1000);
 }
 /**
  * The language of the page changed: the texts that are built in the code
@@ -1370,6 +1461,7 @@ function applySignerLang(){
   renderUploadState();
   renderJobs();
   updateDylibSelect();
+  if(state.storage)renderStorage(state.storage);
   const label=document.getElementById('uploadProgressLabel');
   if(label){
     if(state.uploadStatus==='uploading')label.textContent=t('signer.uploading');
@@ -1388,7 +1480,8 @@ function generateSigningScript(params) {
   const apiBase = (workerUrl || 'https://korridor-ipa-signer-api.xiaolanlin808.workers.dev/api').replace(/\/$/, '');
   const dylibCmds = dylibs.map(d => {
     const name = d.key.split('/').pop();
-    const src = `${apiBase}/r2/object?key=${encodeURIComponent(d.key)}`;
+    // The dylibs live in B2, so they are streamed out through the B2 routes.
+    const src = `${apiBase}/b2/object?key=${encodeURIComponent(d.key)}`;
     const download = `mkdir -p "$APP_PATH/Frameworks"
 curl -fL --retry 3 --retry-delay 5 -o "$APP_PATH/Frameworks/${name}" "${src}"`;
     // insert_dylib asks questions when it finds a code signature or when it
