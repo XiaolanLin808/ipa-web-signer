@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Generates the macOS signing script directly from the web UI source (index.html)
-// so the script we dispatch to GitHub Actions can never drift from the UI.
+// Generates the macOS signing script directly from the web UI source
+// (hub/index.html) so the script we dispatch to GitHub Actions can never
+// drift from the UI. The signer is part of the hub page now.
 //
 // Usage:
 //   node tools/gen-sign-script.mjs --out sign.sh [--b64]
@@ -18,15 +19,17 @@ import { dirname, resolve } from 'node:path';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
-const INDEX = resolve(ROOT, 'public', 'index.html');
+const INDEX = resolve(ROOT, 'hub', 'index.html');
 
 function loadGenerator() {
-  const html = readFileSync(INDEX, 'utf8');
+  // Normalise the line endings: the end marker below is matched literally,
+  // and a CRLF file would never match a "\n}\n</script>" search.
+  const html = readFileSync(INDEX, 'utf8').replace(/\r\n/g, '\n');
   const start = html.indexOf('function generateSigningScript');
-  if (start === -1) throw new Error('generateSigningScript not found in public/index.html');
+  if (start === -1) throw new Error('generateSigningScript not found in hub/index.html');
   const endMarker = '\n}\n</script>';
   const end = html.indexOf(endMarker, start);
-  if (end === -1) throw new Error('could not find end of generateSigningScript in index.html');
+  if (end === -1) throw new Error('could not find end of generateSigningScript in hub/index.html');
   const src = html.slice(start, end + 2);
   // eslint-disable-next-line no-new-func
   return new Function(`return (${src})`)();

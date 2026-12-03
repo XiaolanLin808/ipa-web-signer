@@ -1,0 +1,1135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Korridor Hub</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0d0f12;
+    --panel: #16191f;
+    --panel-2: #1d212a;
+    --border: #2b303b;
+    --fg: #e8eaed;
+    --muted: #9aa3b2;
+    --accent: #4c8dff;
+    --accent-2: #2f6fe0;
+    --ok: #3ddc97;
+    --warn: #f5b942;
+    --bad: #ff6b6b;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  .hidden { display: none !important; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: radial-gradient(1200px 600px at 50% -10%, #1b2230 0%, var(--bg) 60%);
+    color: var(--fg);
+    font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+  }
+
+  /* ---------- header + tabs ---------- */
+  header {
+    border-bottom: 1px solid var(--border);
+    background: rgba(13, 15, 18, .82);
+    backdrop-filter: blur(10px);
+    position: sticky;
+    top: 0;
+    z-index: 10;
+  }
+  .bar {
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: 18px 20px 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; order: 1; }
+  .logo {
+    width: 38px; height: 38px;
+    border-radius: 11px;
+    display: grid; place-items: center;
+    background: linear-gradient(140deg, var(--accent), #7b5cff);
+    font-weight: 800; font-size: 15px; letter-spacing: .5px;
+    box-shadow: 0 6px 18px rgba(76, 141, 255, .28);
+  }
+  .brand h1 { font-size: 1.12rem; margin: 0; letter-spacing: .3px; }
+  .brand small { display: block; color: var(--muted); font-size: .78rem; }
+
+  nav[role="tablist"] {
+    display: flex;
+    gap: 6px;
+    padding: 6px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    order: 2;
+    margin-left: auto;
+  }
+  nav[role="tablist"] button {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-weight: 600;
+    padding: 9px 18px;
+    border-radius: 9px;
+    cursor: pointer;
+    display: flex; align-items: center; gap: 8px;
+    transition: background .15s, color .15s;
+  }
+  nav[role="tablist"] button:hover { color: var(--fg); background: var(--panel-2); }
+  nav[role="tablist"] button[aria-selected="true"] {
+    background: linear-gradient(140deg, var(--accent), var(--accent-2));
+    color: #fff;
+    box-shadow: 0 4px 14px rgba(76, 141, 255, .3);
+  }
+  nav[role="tablist"] button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .tab-ico { font-size: 1.05em; line-height: 1; }
+  /* the short name of the signer tab is only used on a narrow phone */
+  .tab-short { display: none; }
+
+  /* ---------- language picker (flags) ---------- */
+  .lang { position: relative; order: 3; }
+  .lang-btn {
+    appearance: none;
+    display: inline-flex; align-items: center; gap: 8px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    color: var(--fg);
+    font: inherit; font-size: .88rem; font-weight: 600;
+    padding: 7px 11px;
+    border-radius: 10px;
+    cursor: pointer;
+  }
+  .lang-btn:hover { background: var(--panel-2); }
+  .lang-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .lang-btn .flag { font-size: 1.25rem; line-height: 1; }
+  .lang-btn .caret { color: var(--muted); font-size: .7rem; }
+  .lang-menu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 8px);
+    min-width: 176px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 6px;
+    box-shadow: 0 18px 40px rgba(0, 0, 0, .55);
+    z-index: 30;
+  }
+  .lang-menu[hidden] { display: none; }
+  .lang-menu button {
+    appearance: none;
+    width: 100%;
+    display: flex; align-items: center; gap: 11px;
+    background: transparent;
+    border: 0;
+    color: var(--fg);
+    font: inherit; font-size: .9rem;
+    padding: 9px 11px;
+    border-radius: 9px;
+    cursor: pointer;
+    text-align: left;
+  }
+  .lang-menu button:hover { background: rgba(76, 141, 255, .14); }
+  .lang-menu button[aria-checked="true"] { background: rgba(76, 141, 255, .2); font-weight: 650; }
+  .lang-menu button .flag { font-size: 1.4rem; line-height: 1; }
+  .lang-menu button .tick { margin-left: auto; color: var(--accent); }
+
+  /* ---------- panels ---------- */
+  main { flex: 1; width: 100%; }
+  [role="tabpanel"] { display: none; }
+  [role="tabpanel"].active { display: block; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 26px 20px 48px; }
+
+  h2.section { margin: 4px 0 18px; font-size: 1.02rem; color: var(--muted); font-weight: 600; letter-spacing: .3px; }
+
+  /* ---------- game cards ---------- */
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 18px; }
+  .card {
+    background: linear-gradient(180deg, var(--panel), #13161b);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px;
+    display: flex; flex-direction: column; gap: 14px;
+  }
+  .card-top { display: flex; gap: 14px; align-items: center; }
+  .art {
+    width: 62px; height: 62px; flex: none;
+    border-radius: 15px;
+    display: grid; place-items: center;
+    font-weight: 800; font-size: 1.35rem;
+    background: linear-gradient(140deg, #ff6b6b, #b93a3a);
+    box-shadow: 0 8px 20px rgba(255, 107, 107, .22);
+  }
+  .card h3 { margin: 0 0 3px; font-size: 1.12rem; }
+  .card .meta { color: var(--muted); font-size: .84rem; }
+  .pill {
+    display: inline-block; font-size: .72rem; font-weight: 700; letter-spacing: .4px;
+    padding: 3px 9px; border-radius: 999px;
+    background: rgba(61, 220, 151, .13); color: var(--ok);
+    border: 1px solid rgba(61, 220, 151, .3);
+    text-transform: uppercase;
+  }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: auto; }
+  .btn {
+    appearance: none; border: 1px solid transparent; cursor: pointer;
+    font: inherit; font-weight: 650; text-decoration: none;
+    padding: 11px 17px; border-radius: 10px;
+    display: inline-flex; align-items: center; gap: 8px;
+    transition: filter .15s, background .15s;
+  }
+  .btn:hover { filter: brightness(1.08); }
+  .btn-primary { background: linear-gradient(140deg, var(--accent), var(--accent-2)); color: #fff; }
+  .btn-ghost { background: var(--panel-2); color: var(--fg); border-color: var(--border); }
+  .btn-ok { background: rgba(61, 220, 151, .16); color: var(--ok); border-color: rgba(61, 220, 151, .45); }
+  .btn-bad { background: rgba(255, 107, 107, .14); color: var(--bad); border-color: rgba(255, 107, 107, .4); }
+  .btn:disabled { opacity: .5; cursor: not-allowed; filter: none; }
+
+  .note { color: var(--muted); font-size: .84rem; line-height: 1.6; }
+  .note code { background: var(--panel-2); border: 1px solid var(--border); padding: 1px 6px; border-radius: 6px; font-size: .82em; }
+
+  /* ---------- signer embed ---------- */
+  .embed-shell {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    background: var(--panel);
+  }
+  .embed-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 10px 14px; border-bottom: 1px solid var(--border);
+    background: var(--panel-2);
+  }
+  .dots { display: flex; gap: 6px; }
+  .dots i { width: 11px; height: 11px; border-radius: 50%; background: #3b4250; display: block; }
+  .embed-bar .url { color: var(--muted); font-size: .8rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  iframe { display: block; width: 100%; height: calc(100vh - 250px); min-height: 620px; border: 0; background: #111; }
+
+  /* ---------- admin ---------- */
+  .admin-login {
+    max-width: 420px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .admin-login label { color: var(--muted); font-size: .9rem; }
+  .admin-login input {
+    width: 100%;
+    padding: 11px 13px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    color: var(--fg);
+    font: inherit;
+  }
+  .admin-login input:focus { outline: none; border-color: var(--accent); }
+  .admin-error { color: var(--bad); min-height: 1.2em; }
+  .admin-toolbar {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    margin-bottom: 16px;
+  }
+  .segmented { display: inline-flex; gap: 4px; padding: 4px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
+  .segmented button {
+    appearance: none; border: 0; background: transparent; color: var(--muted);
+    font: inherit; font-size: .85rem; font-weight: 600;
+    padding: 7px 13px; border-radius: 8px; cursor: pointer;
+  }
+  .segmented button[aria-pressed="true"] { background: rgba(76, 141, 255, .2); color: var(--fg); }
+  .builds { display: flex; flex-direction: column; gap: 12px; }
+  .build {
+    background: linear-gradient(180deg, var(--panel), #13161b);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px 18px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .build-head { display: flex; justify-content: space-between; gap: 14px; flex-wrap: wrap; align-items: flex-start; }
+  .build-title { font-weight: 700; font-size: 1.02rem; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .build-version { color: var(--muted); font-weight: 600; font-size: .86rem; }
+  .build-meta { color: var(--muted); font-size: .82rem; margin-top: 3px; }
+  .flags { display: flex; gap: 7px; flex-wrap: wrap; }
+  .flag-pill {
+    font-size: .72rem; font-weight: 700; letter-spacing: .3px;
+    padding: 3px 9px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--panel-2); color: var(--muted);
+  }
+  .flag-pill.request { color: var(--warn); border-color: rgba(245, 185, 66, .45); background: rgba(245, 185, 66, .12); }
+  .flag-pill.live { color: var(--ok); border-color: rgba(61, 220, 151, .45); background: rgba(61, 220, 151, .12); }
+  .flag-pill.dylib { color: #c39bff; border-color: rgba(195, 155, 255, .45); background: rgba(195, 155, 255, .12); }
+  .build-actions { display: flex; gap: 9px; flex-wrap: wrap; align-items: center; }
+  .build-actions .btn { padding: 8px 13px; font-size: .83rem; }
+  .build-name-input {
+    flex: 1; min-width: 170px;
+    padding: 8px 11px; border-radius: 9px;
+    border: 1px solid var(--border); background: var(--panel-2); color: var(--fg);
+    font: inherit; font-size: .88rem;
+  }
+  .build-name-input:focus { outline: none; border-color: var(--accent); }
+
+  footer { color: var(--muted); font-size: .8rem; text-align: center; padding: 22px 20px 34px; }
+  footer a { color: var(--muted); }
+
+  .toast {
+    position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%) translateY(16px);
+    background: var(--panel-2); border: 1px solid var(--border); color: var(--fg);
+    padding: 11px 17px; border-radius: 11px; opacity: 0; pointer-events: none;
+    transition: opacity .2s, transform .2s; z-index: 50; font-size: .9rem;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, .5);
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  /* ---------- touch devices (phones and tablets) ----------
+     On a touch screen every control has to be big enough to hit with a
+     finger, and the text fields need 16 pixels so iOS does not zoom in
+     when they are focused. */
+  @media (pointer: coarse) {
+    .lang-btn { min-height: 44px; padding: 8px 12px; }
+    .lang-menu button { min-height: 44px; }
+    nav[role="tablist"] button { min-height: 44px; }
+    .btn { min-height: 44px; }
+    .segmented button { min-height: 44px; }
+    .build-actions .btn { min-height: 44px; padding: 10px 13px; }
+    .build-name-input, .admin-login input { min-height: 44px; font-size: 16px; }
+    .embed-bar .btn { min-height: 40px; }
+  }
+
+  /* ---------- small screens (phones) ---------- */
+  @media (max-width: 640px) {
+    .bar { padding: 12px 14px 10px; gap: 10px; }
+    .brand { order: 1; flex: 1 1 auto; min-width: 0; }
+    .brand h1 { font-size: 1.02rem; }
+    .brand small { font-size: .72rem; }
+    .logo { width: 34px; height: 34px; border-radius: 10px; font-size: 13px; }
+
+    /* the flag sits next to the title, the tabs get their own full-width row */
+    .lang { order: 2; margin-left: auto; }
+    .lang-btn { min-height: 44px; padding: 8px 12px; }
+    .lang-menu { min-width: 158px; }
+
+    nav[role="tablist"] {
+      order: 3; width: 100%; margin-left: 0; gap: 4px; padding: 5px;
+    }
+    nav[role="tablist"] button {
+      flex: 1 1 0; min-width: 0; justify-content: center;
+      padding: 11px 4px; gap: 5px; font-size: .84rem;
+      white-space: nowrap; overflow: hidden;
+    }
+    nav[role="tablist"] button span:not(.tab-ico) {
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .tab-ico { font-size: .92em; }
+
+    .wrap { padding: 18px 14px 36px; }
+    h2.section { margin-bottom: 14px; }
+
+    /* game cards */
+    .cards { grid-template-columns: 1fr; gap: 14px; }
+    .card { padding: 16px; gap: 12px; }
+    .card-top { gap: 12px; }
+    .art { width: 52px; height: 52px; border-radius: 13px; font-size: 1.15rem; }
+    .card h3 { font-size: 1.04rem; }
+    .actions { gap: 8px; }
+    .actions .btn { flex: 1 1 100%; justify-content: center; min-height: 46px; }
+    #gamesNote {
+      display: block; text-align: center;
+      padding: 26px 16px;
+      border: 1px dashed var(--border); border-radius: var(--radius);
+    }
+
+    /* the embedded signer */
+    .embed-bar { padding: 8px 10px; }
+    .embed-bar .dots { display: none; }
+    .embed-bar .url { display: none; }
+    .embed-bar .btn {
+      margin-left: auto; padding: 9px 14px; font-size: .83rem;
+      white-space: nowrap; min-height: 40px;
+    }
+    iframe { height: calc(100vh - 230px); min-height: 460px; }
+
+    /* admin */
+    .admin-login { max-width: none; }
+    .admin-login input { min-height: 46px; font-size: 16px; }
+    .admin-toolbar { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .segmented { grid-column: 1 / -1; display: flex; }
+    .segmented button { flex: 1 1 0; min-height: 44px; font-size: .82rem; }
+    .admin-toolbar .btn { min-height: 44px; justify-content: center; padding: 10px 12px; }
+    .builds { gap: 10px; }
+    .build { padding: 14px; gap: 10px; }
+    .build-head { flex-direction: column; gap: 8px; }
+    .build-title { font-size: .95rem; }
+    .build-meta { font-size: .78rem; }
+    .flags { gap: 6px; }
+    .flag-pill { font-size: .74rem; padding: 4px 10px; }
+    .build-actions { gap: 8px; }
+    .build-name-input {
+      flex: 1 1 100%; min-width: 0; min-height: 44px; font-size: 16px;
+    }
+    .build-actions .btn {
+      flex: 1 1 auto; justify-content: center;
+      min-height: 44px; padding: 10px 12px;
+    }
+
+    footer { padding: 18px 14px 28px; }
+  }
+
+  /* ---------- very narrow phones ---------- */
+  @media (max-width: 380px) {
+    /* "IPA Signer" does not fit in a third of the bar, so the tab gets the
+       short name there. */
+    .tab-long { display: none; }
+    .tab-short { display: inline; }
+    nav[role="tablist"] button { padding: 11px 2px; font-size: .8rem; gap: 4px; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="bar">
+    <div class="brand">
+      <div class="logo" data-no-i18n>KH</div>
+      <div>
+        <h1 data-i18n="hub.title">Korridor Hub</h1>
+        <small data-i18n="hub.subtitle">Games & IPA signing</small>
+      </div>
+    </div>
+
+    <!-- language picker: click the flag of your country -->
+    <div class="lang" id="langPicker">
+      <button class="lang-btn" id="langBtn" aria-haspopup="true" aria-expanded="false"
+              aria-label="Language" data-i18n-aria="a11y.language">
+        <span class="flag" id="langFlag" aria-hidden="true">&#127487;</span>
+        <span class="caret" aria-hidden="true">&#9662;</span>
+      </button>
+      <div class="lang-menu" id="langMenu" role="menu" hidden>
+        <button role="menuitemradio" data-lang="en" aria-checked="true">
+          <span class="flag" aria-hidden="true">&#127487;</span> <span data-i18n="lang.english">English</span>
+        </button>
+        <button role="menuitemradio" data-lang="zh" aria-checked="false">
+          <span class="flag" aria-hidden="true">&#127474;</span> <span data-i18n="lang.chinese">&#20013;&#25991;</span>
+        </button>
+      </div>
+    </div>
+
+    <nav role="tablist" aria-label="Hub sections" data-i18n-aria="a11y.sections">
+      <button role="tab" id="tab-games" aria-controls="panel-games" aria-selected="true" data-tab="games">
+        <span class="tab-ico" aria-hidden="true">&#127918;</span> <span data-i18n="tab.games">Games</span>
+      </button>
+      <button role="tab" id="tab-signer" aria-controls="panel-signer" aria-selected="false" data-tab="signer" tabindex="-1">
+        <span class="tab-ico" aria-hidden="true">&#128295;</span>
+        <span class="tab-long" data-i18n="tab.signer">IPA Signer</span>
+        <span class="tab-short" data-i18n="tab.signerShort">Signer</span>
+      </button>
+      <button role="tab" id="tab-admin" aria-controls="panel-admin" aria-selected="false" data-tab="admin" tabindex="-1">
+        <span class="tab-ico" aria-hidden="true">&#128273;</span> <span data-i18n="tab.admin">Admin</span>
+      </button>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <!-- ------------------------------------------------------------ Games -->
+  <section role="tabpanel" id="panel-games" aria-labelledby="tab-games" class="active">
+    <div class="wrap">
+      <h2 class="section" data-i18n="games.heading">Available games</h2>
+      <div class="cards" id="gameList"></div>
+      <p class="note" id="gamesNote" data-i18n="games.loading">Looking for the latest signed build&hellip;</p>
+    </div>
+  </section>
+
+  <!-- -------------------------------------------------------- IPA Signer -->
+  <section role="tabpanel" id="panel-signer" aria-labelledby="tab-signer">
+    <div class="wrap">
+      <div class="embed-shell">
+        <div class="embed-bar">
+          <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
+          <span class="url" id="signerUrlLabel">korridor-ipa-signer</span>
+          <a class="btn btn-ghost" id="signerOpen" target="_blank" rel="noopener"
+             style="padding:7px 13px;font-size:.82rem">
+            <span data-i18n="signer.openNew">Open in new tab</span> &#8599;
+          </a>
+        </div>
+        <iframe id="signerFrame" title="IPA Signer"
+                loading="lazy"></iframe>
+      </div>
+    </div>
+  </section>
+
+  <!-- ------------------------------------------------------------- Admin -->
+  <section role="tabpanel" id="panel-admin" aria-labelledby="tab-admin">
+    <div class="wrap">
+      <h2 class="section" data-i18n="admin.heading">Admin</h2>
+
+      <div class="card admin-login" id="adminLogin">
+        <label for="adminPassword" data-i18n="admin.password">Password</label>
+        <input type="password" id="adminPassword" autocomplete="current-password">
+        <button class="btn btn-primary" id="adminLoginBtn" data-i18n="admin.signIn">Sign in</button>
+        <p class="note admin-error" id="adminError" role="alert"></p>
+      </div>
+
+      <div id="adminPanel" class="hidden">
+        <div class="admin-toolbar">
+          <div class="segmented" role="group" aria-label="Filter" data-i18n-aria="admin.filterLabel">
+            <button type="button" data-filter="requests" aria-pressed="true" data-i18n="admin.filterRequests">Pending requests</button>
+            <button type="button" data-filter="all" aria-pressed="false" data-i18n="admin.filterAll">All builds</button>
+          </div>
+          <button class="btn btn-ghost" id="adminRefresh" style="padding:8px 13px;font-size:.83rem" data-i18n="admin.refresh">Refresh</button>
+          <button class="btn btn-ghost" id="adminLogout" style="padding:8px 13px;font-size:.83rem" data-i18n="admin.signOut">Sign out</button>
+        </div>
+        <div class="builds" id="adminBuilds"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <a href="https://korridor-ipa-signer.xiaolanlin808.workers.dev/" target="_blank" rel="noopener" data-i18n="tab.signer">IPA Signer</a>
+</footer>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  var API_BASE = 'https://korridor-ipa-signer-api.xiaolanlin808.workers.dev/api';
+  var SIGNER_URL = 'https://korridor-ipa-signer.xiaolanlin808.workers.dev/';
+  var LANG_KEY = 'korridor.lang';
+  var TOKEN_KEY = 'korridor.admin.token';
+  // True once the embedded signer has actually loaded.
+  var frameLoaded = false;
+
+  /* ------------------------------------------------------------ i18n */
+  var I18N = {
+    en: {
+      'hub.title': 'Korridor Hub',
+      'hub.subtitle': 'Games & IPA signing',
+      'a11y.language': 'Language',
+      'a11y.sections': 'Hub sections',
+      'lang.english': 'English',
+      'lang.chinese': 'Chinese',
+      'tab.games': 'Games',
+      'tab.signer': 'IPA Signer',
+      'tab.signerShort': 'Signer',
+      'tab.admin': 'Admin',
+      'games.heading': 'Available games',
+      'games.loading': 'Looking for the latest signed build…',
+      'games.ready': 'Install directly on an iPhone, or download the IPA and install it with any OTA tool.',
+      'games.none': 'No signed build is published yet.',
+      'games.unreachable': 'Could not reach the build list. Please try again in a moment.',
+      'game.signed': 'signed',
+      'game.install': 'Install on iPhone',
+      'game.download': 'Download IPA',
+      'game.installPage': 'Install page',
+      'signer.openNew': 'Open in new tab',
+      'admin.heading': 'Admin',
+      'admin.password': 'Password',
+      'admin.signIn': 'Sign in',
+      'admin.signOut': 'Sign out',
+      'admin.refresh': 'Refresh',
+      'admin.filterRequests': 'Pending requests',
+      'admin.filterLabel': 'Filter',
+      'admin.filterAll': 'All builds',
+      'admin.loginFailed': 'Wrong password.',
+      'admin.loginError': 'Could not sign in.',
+      'admin.loading': 'Loading…',
+      'admin.emptyRequests': 'No build is waiting for approval.',
+      'admin.emptyAll': 'No build has been signed yet.',
+      'admin.requested': 'Games request',
+      'admin.notRequested': 'Not requested',
+      'admin.dylibYes': 'Dylib: yes',
+      'admin.dylibNo': 'Dylib: no',
+      'admin.dylibUnknown': 'Dylib: unknown',
+      'admin.published': 'Published',
+      'admin.approve': 'Approve',
+      'admin.reject': 'Reject',
+      'admin.unpublish': 'Unpublish',
+      'admin.confirmReject': 'Reject this build? Every file of it is deleted from storage.',
+      'admin.nameLabel': 'Name on the Games tab',
+      'admin.signedAt': 'Signed',
+      'admin.by': 'by',
+      'admin.approved': 'Build approved.',
+      'admin.rejected': 'Build rejected and deleted.',
+      'admin.unpublished': 'Build removed from the Games tab.',
+      'admin.failed': 'The action failed.'
+    },
+    zh: {
+      'hub.title': 'Korridor 中转站',
+      'hub.subtitle': '游戏与 IPA 签名',
+      'a11y.language': '语言',
+      'a11y.sections': '中转站栏目',
+      'lang.english': '英语',
+      'lang.chinese': '中文',
+      'tab.games': '游戏',
+      'tab.signer': 'IPA 签名',
+      'tab.signerShort': '签名',
+      'tab.admin': '管理',
+      'games.heading': '可用游戏',
+      'games.loading': '正在查找最新的已签名版本…',
+      'games.ready': '可直接在 iPhone 上安装，或下载 IPA 后使用任意 OTA 工具安装。',
+      'games.none': '尚未发布任何已签名版本。',
+      'games.unreachable': '无法获取版本列表，请稍后重试。',
+      'game.signed': '已签名',
+      'game.install': '在 iPhone 上安装',
+      'game.download': '下载 IPA',
+      'game.installPage': '安装页面',
+      'signer.openNew': '在新标签页打开',
+      'admin.heading': '管理',
+      'admin.password': '密码',
+      'admin.signIn': '登录',
+      'admin.signOut': '退出登录',
+      'admin.refresh': '刷新',
+      'admin.filterRequests': '待审核请求',
+      'admin.filterLabel': '筛选',
+      'admin.filterAll': '全部版本',
+      'admin.loginFailed': '密码错误。',
+      'admin.loginError': '登录失败。',
+      'admin.loading': '加载中…',
+      'admin.emptyRequests': '没有待审核的版本。',
+      'admin.emptyAll': '还没有签过任何版本。',
+      'admin.requested': '申请上游戏页',
+      'admin.notRequested': '未申请',
+      'admin.dylibYes': '含 dylib',
+      'admin.dylibNo': '无 dylib',
+      'admin.dylibUnknown': 'dylib 未知',
+      'admin.published': '已发布',
+      'admin.approve': '通过',
+      'admin.reject': '拒绝',
+      'admin.unpublish': '取消发布',
+      'admin.confirmReject': '拒绝这个版本？它的所有文件都会被删除以释放空间。',
+      'admin.nameLabel': '游戏页显示名称',
+      'admin.signedAt': '签名时间',
+      'admin.by': '提交者',
+      'admin.approved': '版本已通过。',
+      'admin.rejected': '版本已拒绝并删除。',
+      'admin.unpublished': '版本已从游戏页移除。',
+      'admin.failed': '操作失败。'
+    }
+  };
+
+  var LANGS = [
+    { code: 'en', flag: '\u{1F1EC}\u{1F1E7}', label: 'English' },
+    { code: 'zh', flag: '\u{1F1E8}\u{1F1F3}', label: '中文' }
+  ];
+
+  function detectLang() {
+    try {
+      var saved = localStorage.getItem(LANG_KEY);
+      if (saved && I18N[saved]) return saved;
+    } catch (e) { /* ignore */ }
+    var nav = (navigator.languages && navigator.languages[0]) || navigator.language || '';
+    if (/^zh/i.test(nav)) return 'zh';
+    return 'en';
+  }
+
+  var lang = detectLang();
+
+  function t(key) {
+    return (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key;
+  }
+
+  function applyI18n(root) {
+    var scope = root || document;
+    scope.querySelectorAll('[data-i18n]').forEach(function (el) {
+      el.textContent = t(el.getAttribute('data-i18n'));
+    });
+    scope.querySelectorAll('[data-i18n-aria]').forEach(function (el) {
+      el.setAttribute('aria-label', t(el.getAttribute('data-i18n-aria')));
+    });
+  }
+
+  /* ------------------------------------------------------ language menu */
+  var langBtn = document.getElementById('langBtn');
+  var langMenu = document.getElementById('langMenu');
+  var langFlag = document.getElementById('langFlag');
+
+  function flagOf(code) {
+    var found = LANGS.filter(function (l) { return l.code === code; })[0];
+    return found ? found.flag : LANGS[0].flag;
+  }
+
+  function syncLangUi() {
+    langFlag.textContent = flagOf(lang);
+    langMenu.querySelectorAll('button[data-lang]').forEach(function (b) {
+      b.setAttribute('aria-checked', b.dataset.lang === lang ? 'true' : 'false');
+    });
+    document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+    document.title = t('hub.title');
+  }
+
+  function setLang(code, fromFrame) {
+    if (!I18N[code] || code === lang) { closeLangMenu(); return; }
+    lang = code;
+    try { localStorage.setItem(LANG_KEY, code); } catch (e) { /* ignore */ }
+    applyI18n();
+    syncLangUi();
+    renderGames();
+    renderBuilds();
+    if (noteKey) setNote(noteKey);
+    // keep the embedded signer in the same language
+    document.getElementById('signerOpen').href = SIGNER_URL + '?lang=' + encodeURIComponent(code);
+    if (fromFrame) return;
+    var frame = document.getElementById('signerFrame');
+    if (frameLoaded) {
+      // Tell the running frame directly so it does not lose its state (a reload
+      // would discard anything the user already selected).
+      try {
+        frame.contentWindow.postMessage({ type: 'korridor:lang', lang: code }, '*');
+      } catch (e) { /* ignore */ }
+    } else {
+      // The frame has not loaded yet - bake the language into its URL.
+      frame.src = SIGNER_URL + '?lang=' + encodeURIComponent(code);
+    }
+  }
+
+  // The embedded signer tells us when its own flag picker changes the language.
+  window.addEventListener('message', function (e) {
+    if (e.source !== document.getElementById('signerFrame').contentWindow) return;
+    var d = e.data;
+    if (d && d.type === 'korridor:lang' && I18N[d.lang]) setLang(d.lang, true);
+  });
+
+  function openLangMenu() {
+    langMenu.hidden = false;
+    langBtn.setAttribute('aria-expanded', 'true');
+  }
+  function closeLangMenu() {
+    langMenu.hidden = true;
+    langBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  langBtn.addEventListener('click', function (e) {
+    e.stopPropagation();
+    if (langMenu.hidden) openLangMenu(); else closeLangMenu();
+  });
+  langMenu.addEventListener('click', function (e) {
+    var btn = e.target.closest('button[data-lang]');
+    if (!btn) return;
+    setLang(btn.dataset.lang);
+    closeLangMenu();
+  });
+  document.addEventListener('click', function (e) {
+    if (!document.getElementById('langPicker').contains(e.target)) closeLangMenu();
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') closeLangMenu();
+  });
+
+  /* ------------------------------------------------------------------ tabs */
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('[role="tab"]'));
+  var panels = Array.prototype.slice.call(document.querySelectorAll('[role="tabpanel"]'));
+
+  function selectTab(name, pushHash) {
+    var found = false;
+    tabs.forEach(function (tab) {
+      var on = tab.dataset.tab === name;
+      if (on) found = true;
+      tab.setAttribute('aria-selected', on ? 'true' : 'false');
+      tab.tabIndex = on ? 0 : -1;
+    });
+    if (!found) name = 'games';
+    panels.forEach(function (panel) {
+      panel.classList.toggle('active', panel.id === 'panel-' + name);
+    });
+    if (pushHash !== false) {
+      try { history.replaceState(null, '', '#' + name); } catch (e) { /* ignore */ }
+    }
+    if (name === 'games') refreshGames();
+    if (name === 'admin') refreshBuilds();
+    if (name === 'signer') {
+      // The frame is lazy-loaded; make sure it starts loading when the tab
+      // is actually shown.
+      var frame = document.getElementById('signerFrame');
+      if (!frame.getAttribute('src')) frame.src = SIGNER_URL + '?lang=' + encodeURIComponent(lang);
+    }
+  }
+
+  tabs.forEach(function (tab) {
+    tab.addEventListener('click', function () { selectTab(tab.dataset.tab); });
+    tab.addEventListener('keydown', function (e) {
+      var i = tabs.indexOf(tab);
+      var next = null;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = tabs[(i + 1) % tabs.length];
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = tabs[(i - 1 + tabs.length) % tabs.length];
+      else if (e.key === 'Home') next = tabs[0];
+      else if (e.key === 'End') next = tabs[tabs.length - 1];
+      if (next) {
+        e.preventDefault();
+        next.focus();
+        selectTab(next.dataset.tab);
+      }
+    });
+  });
+
+  window.addEventListener('hashchange', function () {
+    selectTab(location.hash.replace('#', '') || 'games', false);
+  });
+
+  /* ----------------------------------------------------------------- games */
+  var gamesNote = document.getElementById('gamesNote');
+  var gameList = document.getElementById('gameList');
+  var lastGames = [];
+
+  function fmtSize(bytes) {
+    if (!bytes && bytes !== 0) return '';
+    if (bytes < 1024) return bytes + ' B';
+    var mb = bytes / (1024 * 1024);
+    return mb >= 1024 ? (mb / 1024).toFixed(2) + ' GB' : mb.toFixed(1) + ' MB';
+  }
+
+  // The note under the game cards is stored as a translation key so it can be
+  // re-rendered when the language changes.
+  var noteKey = 'games.loading';
+
+  function setNote(key) {
+    noteKey = key;
+    gamesNote.textContent = t(key);
+  }
+
+  function renderGames() {
+    gameList.innerHTML = '';
+    if (!lastGames.length) {
+      setNote('games.none');
+      return;
+    }
+    lastGames.forEach(function (game) {
+      var card = document.createElement('div');
+      card.className = 'card';
+
+      var top = document.createElement('div');
+      top.className = 'card-top';
+      top.innerHTML =
+        '<div class="art" aria-hidden="true">K</div>' +
+        '<div><h3></h3><div class="meta"></div></div>';
+      top.querySelector('h3').textContent = game.name || 'KORRIDOR';
+      top.querySelector('.meta').textContent =
+        (game.version ? game.version : '') + (game.size ? ' · ' + fmtSize(game.size) : '');
+      card.appendChild(top);
+
+      var badge = document.createElement('div');
+      var pill = document.createElement('span');
+      pill.className = 'pill';
+      pill.textContent = t('game.signed');
+      badge.appendChild(pill);
+      card.appendChild(badge);
+
+      var actions = document.createElement('div');
+      actions.className = 'actions';
+
+      if (game.manifestUrl) {
+        var install = document.createElement('a');
+        install.className = 'btn btn-primary';
+        install.href = 'itms-services://?action=download-manifest&url=' + encodeURIComponent(game.manifestUrl);
+        install.textContent = t('game.install');
+        actions.appendChild(install);
+      }
+
+      if (game.ipaUrl) {
+        var dl = document.createElement('a');
+        dl.className = 'btn btn-ghost';
+        dl.href = game.ipaUrl;
+        dl.setAttribute('download', '');
+        dl.textContent = t('game.download');
+        actions.appendChild(dl);
+      }
+
+      if (game.pageUrl) {
+        var page = document.createElement('a');
+        page.className = 'btn btn-ghost';
+        page.href = game.pageUrl;
+        page.target = '_blank';
+        page.rel = 'noopener';
+        page.textContent = t('game.installPage');
+        actions.appendChild(page);
+      }
+
+      card.appendChild(actions);
+      gameList.appendChild(card);
+    });
+  }
+
+  function refreshGames() {
+    fetch(API_BASE + '/games', { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        lastGames = (data && data.games) || [];
+        renderGames();
+        setNote(lastGames.length ? 'games.ready' : 'games.none');
+      })
+      .catch(function () {
+        lastGames = [];
+        renderGames();
+        setNote('games.unreachable');
+      });
+  }
+
+  /* ----------------------------------------------------------------- admin */
+  var adminLogin = document.getElementById('adminLogin');
+  var adminPanel = document.getElementById('adminPanel');
+  var adminError = document.getElementById('adminError');
+  var adminBuilds = document.getElementById('adminBuilds');
+  var adminPassword = document.getElementById('adminPassword');
+  var adminToken = null;
+  var adminFilter = 'requests';
+  var adminRows = [];
+
+  try { adminToken = sessionStorage.getItem(TOKEN_KEY); } catch (e) { adminToken = null; }
+
+  function toast(message) {
+    var el = document.getElementById('toast');
+    el.textContent = message;
+    el.classList.add('show');
+    setTimeout(function () { el.classList.remove('show'); }, 3200);
+  }
+
+  function api(path, options) {
+    var opts = options || {};
+    var headers = { 'Content-Type': 'application/json' };
+    if (opts.token) headers.Authorization = 'Bearer ' + opts.token;
+    return fetch(API_BASE + path, {
+      method: opts.method || 'GET',
+      headers: headers,
+      body: opts.body ? JSON.stringify(opts.body) : undefined
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok) {
+          var err = new Error(data.error || ('HTTP ' + res.status));
+          err.status = res.status;
+          throw err;
+        }
+        return data;
+      });
+    });
+  }
+
+  function setAdminSignedIn(signedIn) {
+    adminLogin.classList.toggle('hidden', signedIn);
+    adminPanel.classList.toggle('hidden', !signedIn);
+    if (!signedIn) {
+      adminPassword.value = '';
+      adminRows = [];
+      adminBuilds.innerHTML = '';
+    }
+  }
+
+  function signIn() {
+    adminError.textContent = '';
+    var password = adminPassword.value;
+    if (!password) return;
+    api('/admin/login', { method: 'POST', body: { password: password } })
+      .then(function (data) {
+        adminToken = data.token;
+        try { sessionStorage.setItem(TOKEN_KEY, adminToken); } catch (e) { /* ignore */ }
+        setAdminSignedIn(true);
+        refreshBuilds();
+      })
+      .catch(function () {
+        adminError.textContent = t('admin.loginFailed');
+        adminPassword.select();
+      });
+  }
+
+  function signOut() {
+    adminToken = null;
+    try { sessionStorage.removeItem(TOKEN_KEY); } catch (e) { /* ignore */ }
+    setAdminSignedIn(false);
+  }
+
+  function buildFlags(build) {
+    var flags = document.createElement('div');
+    flags.className = 'flags';
+
+    var request = document.createElement('span');
+    request.className = 'flag-pill' + (build.requested ? ' request' : '');
+    request.textContent = build.requested ? t('admin.requested') : t('admin.notRequested');
+    flags.appendChild(request);
+    var dylib = document.createElement('span');
+    dylib.className = 'flag-pill dylib';
+    if (build.hasDylib === true) dylib.textContent = t('admin.dylibYes');
+    else if (build.hasDylib === false) dylib.textContent = t('admin.dylibNo');
+    else dylib.textContent = t('admin.dylibUnknown');
+    flags.appendChild(dylib);
+
+    if (build.published) {
+      var live = document.createElement('span');
+      live.className = 'flag-pill live';
+      live.textContent = t('admin.published');
+      flags.appendChild(live);
+    }
+
+    return flags;
+  }
+
+  function renderBuilds() {
+    adminBuilds.innerHTML = '';
+    var rows = adminRows;
+    if (adminFilter === 'requests') {
+      rows = rows.filter(function (b) { return b.requested; });
+    }
+    if (!rows.length) {
+      var empty = document.createElement('p');
+      empty.className = 'note';
+      empty.textContent = t(adminFilter === 'requests' ? 'admin.emptyRequests' : 'admin.emptyAll');
+      adminBuilds.appendChild(empty);
+      return;
+    }
+
+    rows.forEach(function (build) {
+      var row = document.createElement('div');
+      row.className = 'build';
+
+      var head = document.createElement('div');
+      head.className = 'build-head';
+
+      var left = document.createElement('div');
+      var title = document.createElement('div');
+      title.className = 'build-title';
+      var name = document.createElement('span');
+      name.textContent = build.name || build.id;
+      title.appendChild(name);
+      var version = document.createElement('span');
+      version.className = 'build-version';
+      version.textContent = (build.version || '') + (build.buildNumber ? ' (' + build.buildNumber + ')' : '');
+      title.appendChild(version);
+      left.appendChild(title);
+
+      var meta = document.createElement('div');
+      meta.className = 'build-meta';
+      var bits = [];
+      if (build.requester) bits.push(t('admin.by') + ' ' + build.requester);
+      if (build.size) bits.push(fmtSize(build.size));
+      if (build.signedAt) bits.push(t('admin.signedAt') + ' ' + new Date(build.signedAt).toLocaleString());
+      meta.textContent = bits.join(' · ');
+      left.appendChild(meta);
+      head.appendChild(left);
+      head.appendChild(buildFlags(build));
+      row.appendChild(head);
+
+      var actions = document.createElement('div');
+      actions.className = 'build-actions';
+
+      if (build.requested) {
+        var input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'build-name-input';
+        input.value = build.publishedName || build.name || build.id;
+        input.setAttribute('aria-label', t('admin.nameLabel'));
+        actions.appendChild(input);
+
+        if (build.published) {
+          var unpublish = document.createElement('button');
+          unpublish.type = 'button';
+          unpublish.className = 'btn btn-ghost';
+          unpublish.textContent = t('admin.unpublish');
+          unpublish.addEventListener('click', function () {
+            review(build.id, 'unpublish', '');
+          });
+          actions.appendChild(unpublish);
+        } else {
+          var approve = document.createElement('button');
+          approve.type = 'button';
+          approve.className = 'btn btn-ok';
+          approve.textContent = t('admin.approve');
+          approve.addEventListener('click', function () {
+            review(build.id, 'approve', input.value.trim());
+          });
+          actions.appendChild(approve);
+        }
+
+        var reject = document.createElement('button');
+        reject.type = 'button';
+        reject.className = 'btn btn-bad';
+        reject.textContent = t('admin.reject');
+        reject.addEventListener('click', function () {
+          if (!confirm(t('admin.confirmReject'))) return;
+          review(build.id, 'reject', '');
+        });
+        actions.appendChild(reject);
+      }
+
+      row.appendChild(actions);
+      adminBuilds.appendChild(row);
+    });
+  }
+  function review(id, decision, name) {
+    api('/admin/review', { method: 'POST', token: adminToken, body: { id: id, decision: decision, name: name } })
+      .then(function () {
+        if (decision === 'approve') toast(t('admin.approved'));
+        else if (decision === 'reject') toast(t('admin.rejected'));
+        else toast(t('admin.unpublished'));
+        refreshBuilds();
+        refreshGames();
+      })
+      .catch(function () {
+        toast(t('admin.failed'));
+      });
+  }
+
+  function refreshBuilds() {
+    if (!adminToken) return;
+    adminBuilds.innerHTML = '<p class="note">' + t('admin.loading') + '</p>';
+    api('/admin/builds', { token: adminToken })
+      .then(function (data) {
+        adminRows = (data && data.builds) || [];
+        renderBuilds();
+      })
+      .catch(function (err) {
+        if (err.status === 401) {
+          signOut();
+          return;
+        }
+        adminBuilds.innerHTML = '<p class="note">' + t('admin.failed') + '</p>';
+      });
+  }
+
+  document.getElementById('adminLoginBtn').addEventListener('click', signIn);
+  adminPassword.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') signIn();
+  });
+  document.getElementById('adminLogout').addEventListener('click', signOut);
+  document.getElementById('adminRefresh').addEventListener('click', function () {
+    refreshBuilds();
+    refreshGames();
+  });
+  document.querySelectorAll('.segmented button').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      adminFilter = btn.dataset.filter;
+      document.querySelectorAll('.segmented button').forEach(function (other) {
+        other.setAttribute('aria-pressed', other === btn ? 'true' : 'false');
+      });
+      renderBuilds();
+    });
+  });
+
+  /* ------------------------------------------------------------------ init */
+  applyI18n();
+  syncLangUi();
+  document.getElementById('signerUrlLabel').textContent = SIGNER_URL.replace(/^https?:\/\//, '');
+  var signerFrame = document.getElementById('signerFrame');
+  signerFrame.addEventListener('load', function () { frameLoaded = true; });
+  if (location.hash.replace('#', '') === 'signer') {
+    signerFrame.src = SIGNER_URL + '?lang=' + encodeURIComponent(lang);
+  }
+  document.getElementById('signerOpen').href = SIGNER_URL + '?lang=' + encodeURIComponent(lang);
+
+  setAdminSignedIn(!!adminToken);
+
+  var initial = (location.hash || '').replace('#', '');
+  selectTab(initial || 'games', false);
+  refreshGames();
+  setInterval(refreshGames, 30000);
+})();
+</script>
+</body>
+</html>
