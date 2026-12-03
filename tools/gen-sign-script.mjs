@@ -12,6 +12,9 @@
 //   --display-name <name>   default KORRIDOR
 //   --version <ver>         default 0.0.11
 //   --build <num>           default 0
+//   --dylib <r2-key>        a dylib to inject (can be given more than once)
+//   --inject-method <how>   insert_dylib (default), optool or manual
+//   --weak-inject           inject the dylib weakly
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -35,7 +38,9 @@ function loadGenerator() {
   return new Function(`return (${src})`)();
 }
 
-const BOOLEAN_FLAGS = new Set(['check', 'b64']);
+const BOOLEAN_FLAGS = new Set(['check', 'b64', 'weak-inject']);
+// Flags that may be given more than once.
+const LIST_FLAGS = new Set(['dylib']);
 
 function parseArgs(argv) {
   const args = { _: [] };
@@ -52,6 +57,11 @@ function parseArgs(argv) {
     }
     const value = argv[++i];
     if (value === undefined) throw new Error(`missing value for --${key}`);
+    if (LIST_FLAGS.has(key)) {
+      if (!Array.isArray(args[key])) args[key] = [];
+      args[key].push(value);
+      continue;
+    }
     args[key] = value;
   }
   return args;
@@ -68,9 +78,9 @@ const script = generateSigningScript({
   displayName: args['display-name'] ?? 'KORRIDOR',
   version: args.version ?? '0.0.11',
   build: args.build ?? '0',
-  dylibs: [],
-  injectMethod: 'insert_dylib',
-  weakInject: false,
+  dylibs: (args.dylib || []).map((key) => ({ key })),
+  injectMethod: args['inject-method'] ?? 'insert_dylib',
+  weakInject: Boolean(args['weak-inject']),
   entitlements: {},
   workerUrl: 'https://korridor-ipa-signer-api.xiaolanlin808.workers.dev/api',
 });
