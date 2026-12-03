@@ -681,7 +681,7 @@ async function handleAdmin(request, env, path, corsHeaders) {
     }
     const name = body.name ? String(body.name).slice(0, 80) : '';
 
-    const state = await readPublishedState(bucket);
+    const state = await readPublishedState(bucket, true);
 
     if (decision === 'approve') {
       state[id] = { publishedAt: new Date().toISOString(), name };
@@ -914,9 +914,28 @@ async function readJson(bucket, key) {
   }
 }
 
-async function readPublishedState(bucket) {
-  const doc = await readJson(bucket, PUBLISHED_KEY);
-  return (doc && typeof doc === 'object' && !Array.isArray(doc)) ? doc : {};
+/**
+ * The state of the Games tab: which builds are published.
+ *
+ * The file must never be replaced by accident: if it is there but broken, the
+ * strict read throws instead of pretending that nothing is published. A silent
+ * empty list would make every game disappear from the Games tab the next time
+ * an admin approves something.
+ */
+async function readPublishedState(bucket, strict = false) {
+  const object = await bucket.get(PUBLISHED_KEY);
+  if (!object) return {};           // nothing has been published yet
+  let doc = null;
+  try {
+    doc = await object.json();
+  } catch {
+    doc = null;
+  }
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+    if (strict) throw new Error('admin/published.json is broken: it is not a JSON object');
+    return {};
+  }
+  return doc;
 }
 
 async function writePublishedState(bucket, state) {
