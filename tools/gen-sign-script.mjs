@@ -99,11 +99,40 @@ if (args.check) {
   if (!/PROFILE_BUNDLE_ID/.test(script)) {
     problems.push("script does not derive the bundle id from the provisioning profile");
   }
+  if (!/run_with_timeout/.test(script)) {
+    problems.push("script does not limit the time of the commands that can wait for an answer");
+  }
+  // The same script with a dylib, to check the injection.
+  const withDylib = generateSigningScript({
+    ipaKey: 'builds/0.0.11-0-915044cf64a0/KORRIDOR.ipa',
+    certKey: 'certs/24.p12',
+    profileKey: 'profiles/24.mobileprovision',
+    bundleId: 'com.apps.epid',
+    displayName: 'KORRIDOR',
+    version: '0.0.11',
+    build: '0',
+    dylibs: [{ key: 'dylibs/u1-test.dylib' }],
+    injectMethod: 'insert_dylib',
+    weakInject: false,
+    entitlements: {},
+    workerUrl: 'https://korridor-ipa-signer-api.xiaolanlin808.workers.dev/api',
+  });
+  // insert_dylib asks questions it cannot get an answer to on the runner, and
+  // without --inplace it writes the patched binary next to the original one.
+  for (const flag of ['--inplace', '--all-yes', '--strip-codesig']) {
+    if (!withDylib.includes(flag)) {
+      problems.push(`the dylib injection does not use ${flag}`);
+    }
+  }
+  if (!/run_with_timeout 300 insert_dylib/.test(withDylib)) {
+    problems.push('the dylib injection has no time limit');
+  }
   if (problems.length) {
     console.error('FAIL:\n  - ' + problems.join('\n  - '));
     process.exit(1);
   }
   console.log('OK: signing script uses unzip and contains no unziq typo');
+  console.log('OK: the dylib injection is safe on a runner without a person');
   process.exit(0);
 }
 

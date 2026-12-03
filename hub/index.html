@@ -697,10 +697,22 @@ function generateSigningScript(params) {
     const src = `${apiBase}/r2/object?key=${encodeURIComponent(d.key)}`;
     const download = `mkdir -p "$APP_PATH/Frameworks"
 curl -fL --retry 3 --retry-delay 5 -o "$APP_PATH/Frameworks/${name}" "${src}"`;
+    // insert_dylib asks questions when it finds a code signature or when it
+    // is not sure there is room for the load command. On the runner nobody
+    // can answer, so it would wait forever. --all-yes answers every question
+    // and --strip-codesig removes the old signature of the binary.
+    // --inplace is needed as well: without it the patched binary is written
+    // next to the original one and the app keeps the old binary.
     if (injectMethod === 'insert_dylib') return `${download}
-insert_dylib ${weakInject ? '--weak ' : ''}'@executable_path/Frameworks/${name}' "$APP_PATH/$BINARY"`;
+run_with_timeout 300 insert_dylib --inplace --all-yes --strip-codesig ${weakInject ? '--weak ' : ''}'@executable_path/Frameworks/${name}' "$APP_PATH/$BINARY" || {
+  echo "::error::insert_dylib could not add ${name}"
+  exit 1
+}`;
     if (injectMethod === 'optool') return `${download}
-optool install -c load -p '@executable_path/Frameworks/${name}' -t "$APP_PATH/$BINARY"`;
+run_with_timeout 300 optool install -c load -p '@executable_path/Frameworks/${name}' -t "$APP_PATH/$BINARY" || {
+  echo "::error::optool could not add ${name}"
+  exit 1
+}`;
     return `${download}
 # Manual: inject ${name}`;
   }).join('\n');
@@ -721,6 +733,18 @@ WEAK_INJECT=${weakInject ? 'true' : 'false'}
 
 # Files already downloaded by workflow to /tmp/
 # cert.p12, profile.mobileprovision, and password from env
+
+# Run a command with a time limit. Nothing on the runner can answer a
+# question, so a command that waits for one has to be stopped instead of
+# running until the job times out.
+run_with_timeout() {
+  local seconds="$1"; shift
+  if command -v gtimeout >/dev/null 2>&1; then
+    gtimeout "$seconds" "$@"
+  else
+    perl -e 'alarm shift; exec @ARGV' "$seconds" "$@"
+  fi
+}
 
 # Extract IPA (idempotent: the workflow may have extracted it already).
 # Extract into the CURRENT directory: the IPA already contains a top-level
@@ -790,7 +814,8 @@ echo "--- Re-signing nested code ---"
 NESTED=$(find "$APP_PATH" \\( -name "*.framework" -o -name "*.dylib" \\) -print 2>/dev/null | sort -r)
 for item in $NESTED; do
   echo "Signing nested: $item"
-  codesign --force --sign "$SIGN_IDENTITY" --timestamp=none "$item"
+  # Guard against codesign blocking forever on a keychain ACL prompt.
+  run_with_timeout 600 codesign --force --sign "$SIGN_IDENTITY" --timestamp=none "$item"
 done
 
 # Sign the app
@@ -800,11 +825,7 @@ plutil -extract Entitlements xml1 -o /tmp/entitlements.plist /tmp/profile.plist
 echo "Signing $APP_PATH ..."
 
 # Guard against codesign blocking forever on a keychain ACL prompt.
-if command -v gtimeout >/dev/null 2>&1; then
-  gtimeout 1800 codesign --force --sign "$SIGN_IDENTITY" --entitlements /tmp/entitlements.plist --timestamp=none "$APP_PATH"
-else
-  perl -e 'alarm shift; exec @ARGV' 1800 codesign --force --sign "$SIGN_IDENTITY" --entitlements /tmp/entitlements.plist --timestamp=none "$APP_PATH"
-fi
+run_with_timeout 1800 codesign --force --sign "$SIGN_IDENTITY" --entitlements /tmp/entitlements.plist --timestamp=none "$APP_PATH"
 echo "=== Signing Complete ==="
 `;
 }
