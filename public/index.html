@@ -33,7 +33,9 @@
   (function () {
     var base = 'https://pub-a389a0d7145848308400196fc87d192d.r2.dev/';
     var lang = new URLSearchParams(location.search).get('lang');
-    var url = base + '#signer' + (lang === 'zh' || lang === 'en' ? '?lang=' + lang : '');
+    // The query has to come before the hash, otherwise the hub does not see it.
+    var query = (lang === 'zh' || lang === 'en') ? '?lang=' + lang : '';
+    var url = base + query + '#signer';
     document.getElementById('link').href = url;
     location.replace(url);
   })();
