@@ -1835,6 +1835,7 @@ async function collectBuilds(bucket, env) {
       version: doc.version || guessVersion(id),
       buildNumber: doc.buildNumber || guessBuildNumber(id),
       bundleId: doc.bundleId || '',
+      certId: doc.certId || '',
       requester: doc.requester || '',
       requestId: doc.requestId || '',
       runId: doc.runId || '',

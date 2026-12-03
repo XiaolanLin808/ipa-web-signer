@@ -622,6 +622,7 @@
       'admin.certFailed': 'The certificate could not be read',
       'admin.certRotated': 'Now signing with {name}',
       'admin.certRotateFailed': 'The certificate could not be changed',
+      'admin.certLabel': 'certificate {id}',
       'admin.rotateCert': 'Use another certificate'
     },
     zh: {
@@ -691,6 +692,7 @@
       'admin.certFailed': '无法读取证书',
       'admin.certRotated': '现在使用 {name} 签名',
       'admin.certRotateFailed': '无法更换证书',
+      'admin.certLabel': '证书 {id}',
       'admin.rotateCert': '更换证书'
     }
   };
@@ -1153,6 +1155,10 @@
       meta.className = 'build-meta';
       var bits = [];
       if (build.requester) bits.push(t('admin.by') + ' ' + build.requester);
+      // The bundle id tells the games apart on the phone: two apps with the
+      // same bundle id replace each other.
+      if (build.bundleId) bits.push(t('game.appId', { id: build.bundleId }));
+      if (build.certId) bits.push(t('admin.certLabel', { id: build.certId }));
       if (build.size) bits.push(fmtSize(build.size));
       if (build.signedAt) bits.push(t('admin.signedAt') + ' ' + new Date(build.signedAt).toLocaleString());
       meta.textContent = bits.join(' · ');
