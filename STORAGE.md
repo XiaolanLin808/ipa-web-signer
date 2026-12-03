@@ -1,33 +1,65 @@
-# Storage: R2 for the published games, B2 for the uploads
+# Storage: R2 for the IPA signer, B2 for the games collection
 
 This is the detailed companion to the "storage" section of the
 [README](README.md). It explains which bucket holds what, which key talks to
 which bucket, and how the two are cleaned up.
 
-Both providers come with a 10 GB free tier, so the split is about *which*
-10 GB is used for what:
+Both providers come with a 10 GB free tier, but they charge for different
+things, so the split follows the money:
 
-| | **Cloudflare R2** `korridor-private` | **Backblaze B2** `korridor-uploads` |
+| | **Cloudflare R2** | **Backblaze B2** |
 | --- | --- | --- |
-| Role | The finished product: the signed games that people install | The scratch space: the unsigned IPAs and dylibs people upload |
-| Prefixes | `signed/`, `builds-registry/`, `admin/`, hub page at the bucket root | `uploads/ipas/`, `uploads/dylibs/` |
-| Visibility | public through the bucket's `r2.dev` URL (`R2_PUBLIC_BASE_URL`) | private - nothing is served from a public URL |
-| Written by | `scripts/upload-to-r2.sh` (signed IPA + OTA manifest + install page), `scripts/publish-hub.sh` (hub page), the Worker's admin routes | the browser, straight to B2 with presigned multipart URLs |
-| Read by | the hub page, the install / download links | the signing workflow (`aws s3 cp`), the Worker (`/api/b2/object` streams a dylib to the browser) |
-| Removed by | the admin area (rejecting a build deletes its objects) | the signing workflow right after it published the signed build; the Worker cron after 24 h if that failed; a B2 lifecycle rule after 4 days as the last resort |
+| Role | The IPA signer: the scratch space for the files people upload | The games collection: the finished product that people install |
+| Buckets | `korridor-staging` (private: the user uploads), `korridor-private` (the hub page) | `korridor-games` (private: the approved apps) |
+| Prefixes | `uploads/ipas/`, `uploads/dylibs/` in the staging bucket; the hub page at the bucket root | `signed/`, `builds-registry/`, `admin/` |
+| Visibility | the staging bucket has no public URL; the hub page is public through its `r2.dev` URL | private - the Worker streams the files out of it (`/games/<key>`) |
+| Written by | the browser (multipart uploads with presigned URLs), `scripts/publish-hub.sh` | the workflow (`scripts/upload-to-b2.sh`), the Worker's admin routes |
+| Read by | the signing workflow (`aws s3 cp` from the staging bucket), the Worker (`/api/staging/object`) | the Worker (`/games/<key>`), the admin area, the hub page (the games list) |
+| Removed by | the workflow right after the build was published; the Worker cron after 2 h (the IPAs) and 24 h (the dylibs) | the admin area (rejecting a build deletes its objects) |
 
-## Why two buckets
+## Why the uploads are in R2 and the games in B2
 
-A single IPA is 300-600 MB. Two of them in R2 filled the 10 GB free tier in
-no time, while the published games are what actually need to stay online. So
-the disposable files went to B2 (which has its own 10 GB), and R2 now only
-holds the builds that were signed and published.
+* **R2 has no egress fees.** A download from R2 costs nothing, no matter how
+  big it is. The signing runner pulls the unsigned IPA (300-600 MB) out of
+  R2 on every run, so that download is free.
+* **B2 charges for downloads** (1 GB per day is free, then $0.01/GB, and the
+  account is *refused* when the daily cap is used up) but **uploads to B2
+  are free** and the storage is cheap ($0.006/GB instead of $0.015/GB).
 
-The browser never sends the IPA through the Worker. It asks the Worker for
-presigned part URLs (`/api/b2/multipart/init`, `/api/b2/multipart/presign`)
-and then PUTs the parts itself to `https://s3.<region>.backblazeb2.com`.
-The Worker only signs the requests, so the file data never touches the
-Worker's 100 MB request limit.
+So the big, disposable files travel through R2 and the collection that is
+kept for good lives in B2. The approved apps are downloaded from B2 as well.
+
+### The download cap of B2
+
+The games in B2 are downloaded by the people who install them, and every
+download counts against the B2 bandwidth cap: 1 GB per day is free, after
+that it costs $0.01/GB, and the daily cap is hard - once it is reached,
+Backblaze refuses the downloads until the next day. A single IPA is
+300-600 MB, so three or four installs a day are enough to run into it.
+
+The cap is raised in the Backblaze console under
+**Caps & Alerts -> Bandwidth Cap**. The Worker serves the files through
+`/games/<key>`, so the traffic is B2 -> Worker -> user, and the same cap
+applies.
+
+### Public bucket or Worker?
+
+Backblaze only hands out a public bucket (`allPublic`) once the account has
+a payment history; without one the account refuses to create it
+(`no_payment_history`). The bucket therefore stays private and the Worker
+streams the files out of it:
+
+```
+GET /games/signed/<build-id>/<app>.ipa
+  -> Worker -> https://s3.us-east-005.backblazeb2.com/korridor-games/...
+```
+
+The links never expire. As soon as the account has a payment history, the
+bucket can be made public and the links can point straight at Backblaze:
+set `B2_GAMES_PUBLIC_BASE_URL` (Worker variable and GitHub variable) to
+`https://f005.backblazeb2.com/file/korridor-games` and change the bucket to
+`allPublic`. The code picks the direct Backblaze URL first and falls back
+to the Worker route.
 
 ## One S3 code path for both
 
@@ -39,26 +71,65 @@ Both buckets are talked to with plain S3 semantics (SigV4, path style):
 | B2 | `https://s3.<B2_REGION>.backblazeb2.com` | the real B2 region, e.g. `us-east-005` |
 
 `worker/index.js` has one `s3Request()` / `presignUploadParts()` implementation
-and two target objects (`r2Target()`, `b2Target()`). No `b2sdk` or `boto3` is
-deployed - only the scripts below use the native tools.
+and the target objects `r2Target()`, `r2StagingTarget()` and
+`b2GamesTarget()`. No `b2sdk` or `boto3` is deployed - only the scripts below
+use the native tools.
+
+The browser never sends the IPA through the Worker. It asks the Worker for
+presigned part URLs (`/api/staging/multipart/init`,
+`/api/staging/multipart/presign`) and then PUTs the parts itself to
+`https://<R2_ACCOUNT_ID>.r2.cloudflarestorage.com`. The Worker only signs the
+requests, so the file data never touches the Worker's 100 MB request limit.
+
+## The bucket layout
+
+### `korridor-staging` (R2, private) - the user uploads
+
+| Key | What | Removed |
+| --- | --- | --- |
+| `uploads/ipas/<id>.ipa` | the unsigned IPA | by the workflow right after the build was published, by the Worker cron after 2 h |
+| `uploads/dylibs/<name>.dylib` | the dylib / tweak | by the Worker cron after 24 h |
+
+The bucket has no public URL: everything is read through the Worker
+(`/api/staging/object`) or with presigned URLs.
+
+### `korridor-games` (B2, private) - the games collection
+
+| Key | What | Removed |
+| --- | --- | --- |
+| `signed/<build-id>/<app>.ipa` | the signed IPA | only when an admin rejects the build |
+| `signed/<build-id>/manifest.plist` | the OTA manifest | only when an admin rejects the build |
+| `signed/<build-id>/index.html` | the install page | only when an admin rejects the build |
+| `builds-registry/<build-id>.json` | the metadata of the build | only when an admin rejects the build |
+| `admin/published.json` | the publish state (which builds are on the Games tab) | never |
+
+The bucket has **no lifecycle rule**: the approved apps are the product and
+must not disappear on their own.
+
+### `korridor-private` (R2, public) - the hub page
+
+The web UI itself: `index.html` (and the same file at the bucket root, so
+the `r2.dev` address shows the page). It is written by
+`scripts/publish-hub.sh`.
 
 ## Credentials
 
 | Where | R2 | B2 |
 | --- | --- | --- |
-| Worker variables (`worker/wrangler.toml`) | `R2_BUCKET_NAME`, `R2_PUBLIC_BASE_URL` | `B2_BUCKET_NAME`, `B2_REGION`, `B2_S3_ENDPOINT` |
+| Worker variables (`worker/wrangler.toml`) | `R2_STAGING_BUCKET_NAME`, `R2_BUCKET_NAME`, `R2_PUBLIC_BASE_URL` | `B2_GAMES_BUCKET_NAME`, `B2_REGION`, `B2_S3_ENDPOINT`, `GAMES_PUBLIC_BASE_URL`, `B2_GAMES_PUBLIC_BASE_URL` |
 | Worker secrets (`npx wrangler secret put`) | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | `B2_ACCESS_KEY_ID`, `B2_SECRET_ACCESS_KEY` |
-| GitHub repository secrets | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | `B2_ACCESS_KEY_ID`, `B2_SECRET_ACCESS_KEY`, `B2_BUCKET`, `B2_REGION`, `B2_S3_ENDPOINT` |
+| GitHub repository secrets | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_STAGING_BUCKET` | `B2_ACCESS_KEY_ID`, `B2_SECRET_ACCESS_KEY`, `B2_GAMES_BUCKET`, `B2_REGION`, `B2_S3_ENDPOINT` |
+| GitHub repository variables | - | `GAMES_PUBLIC_BASE_URL`, `B2_GAMES_PUBLIC_BASE_URL` |
 
 The B2 key must be able to sign **S3** requests, because that is the API
-the browser, the Worker and the workflow all speak. The master key from
+the Worker and the workflow speak. The master key from
 `secure.backblaze.com/B2` works, and the setup script proves it with a real
 `ListBuckets` call before it uses the key.
 
 ## The setup scripts (`b2/`)
 
 ```
-b2\b2-setup.ps1     one-time setup: authorize, bucket, CORS, lifecycle
+b2\b2-setup.ps1     one-time setup: authorize, bucket, CORS, secrets
 b2\b2-status.ps1    read-only health check
 ```
 
@@ -69,7 +140,7 @@ folder `C:\port\korridor\b2\`.
 
 ```powershell
 cd C:\port\korridor\b2
-.\b2-setup.ps1 -KeyId <KEY_ID> -Key <KEY> -Bucket korridor-uploads
+.\b2-setup.ps1 -KeyId <KEY_ID> -Key <KEY> -Bucket korridor-games
 ```
 
 The region is not needed - the script reads it from the account info
@@ -83,10 +154,11 @@ The script is idempotent and does the following:
    `b2 authorize-account`) and writes the classic `~/.b2account.key` account
    file (the CLI's own cache lives in `~/.b2_account_info` on the current
    versions),
-3. creates `korridor-uploads` as `allPrivate` if it does not exist,
+3. creates `korridor-games` as `allPrivate` if it does not exist,
 4. sets the **CORS rules** with the S3-compatible API (`PutBucketCors`,
-   through boto3) - the ones the browser needs,
-5. sets the lifecycle rule that deletes `uploads/ipas/` after 4 days,
+   through boto3),
+5. makes sure the bucket has **no lifecycle rule** (a rule would delete the
+   approved apps),
 6. prints the endpoint, the region and the exact `wrangler secret put` /
    `gh secret set` commands for the values above,
 7. with `-ApplySecrets` it also sets the Cloudflare Worker secrets and the
@@ -99,19 +171,15 @@ Backblaze keeps **one** set of CORS rules per bucket. A rule that was
 written through the native API cannot be read back with `GetBucketCors`, and
 `PutBucketCors` refuses to run while such a rule exists ("The bucket
 contains B2 Native CORS rules"). So the script writes the **S3-compatible**
-rules, because that is what the browser needs - the parts are PUT to
-`s3.<region>.backblazeb2.com`:
+rules:
 
 | Browser operation | S3 method |
 | --- | --- |
-| PutObject (the multipart parts) | `PUT` |
-| GetObject | `GET` |
-| ListBucket | `GET` on the bucket |
-| AbortMultipartUpload | `DELETE` |
-| ListBucketMultipartUploads | `GET` on the bucket |
+| GetObject (the games, the install pages) | `GET` |
+| HeadObject | `HEAD` |
 
-`ExposeHeaders: ["ETag"]` is required: the browser reads the ETag of every
-part and needs it to complete the multipart upload.
+`ExposeHeaders: ["ETag"]` is exposed, so a page on another address can read
+the ETag of a file.
 
 Allowed origin: `*` (every origin). The page is opened with several
 addresses - the public `r2.dev` address, the tailnet address
@@ -120,12 +188,11 @@ address it was opened with as the origin. Backblaze will not take the tailnet
 address ("an allowedOrigin doesn't look like an origin", because the host
 name has no dot in it) and it only accepts the wildcard on its own ("'*' in
 allowedOrigins, but it's not the only value"), so the wildcard is the only
-rule that covers all of them. It exposes nothing: the bucket is private and
-only a signed part URL can write to it.
+rule that covers all of them.
 
 The native API view of the same rules (`b2 bucket get`) shows them with the
-`s3_put` / `s3_get` / `s3_head` / `s3_delete` / `s3_post` operations, which
-is Backblaze's own naming for the S3 methods above.
+`s3_get` / `s3_head` operations, which is Backblaze's own naming for the
+S3 methods above.
 
 ### Status
 
@@ -134,43 +201,43 @@ is Backblaze's own naming for the S3 methods above.
 ```
 
 Prints the account, the bucket (lifecycle + native CORS), the S3-compatible
-CORS rules, the contents of `uploads/ipas/` and `uploads/dylibs/`, and the
-unfinished multipart uploads.
+CORS rules, the contents of `signed/`, `builds-registry/` and `admin/`, and
+the unfinished multipart uploads.
 
 ## Cleanup
 
 | What | When | By what |
 | --- | --- | --- |
-| The staged upload after a successful signing run | right after the signed build was published | the workflow: `aws s3 rm` against B2, with `/api/b2/delete` as a fallback |
-| The uploaded dylibs | right after the signed build was published | the same workflow step |
-| A staged upload whose run never finished | after 24 h | the Worker's hourly cron (`B2_STAGED_UPLOAD_MAX_AGE_MS`) |
+| The staged upload after a successful signing run | right after the signed build was published | the workflow: `aws s3 rm` against the R2 staging bucket |
+| A staged upload whose run never finished | after 2 h | the Worker's hourly cron (`STAGING_IPA_MAX_AGE_MS`) |
+| The uploaded dylibs | after 24 h | the Worker's hourly cron (`STAGING_DYLIB_MAX_AGE_MS`) |
 | An unfinished multipart upload | after 1 h | the Worker's hourly cron aborts it (`OPEN_UPLOAD_MAX_AGE_MS`) |
-| Any `uploads/ipas/` object | hidden after 3 days, deleted after 4 | the B2 lifecycle rule (the backstop for a Worker that is down) |
-| The dylibs | never | they are small and are reused by later runs |
 | A published game | on demand | the admin area (Reject deletes every object of the build) |
 
 ## The Storage panel in the UI
 
-`GET /api/storage` returns the usage of both buckets:
+`GET /api/storage` returns the usage of both providers:
 
 ```json
 {
-  "r2": { "configured": true, "bytes": 123, "objects": 4, "games": 1, "gamesBytes": 100 },
-  "b2": { "configured": true, "bytes": 456, "objects": 2, "ipas": 1, "dylibs": 1 },
+  "r2": { "configured": true, "bytes": 123, "objects": 4, "ipas": 1, "dylibs": 1 },
+  "b2": { "configured": true, "bucket": "korridor-games", "region": "us-east-005",
+          "bytes": 456, "objects": 3, "games": 1, "gamesBytes": 100 },
   "freeTierBytes": 10737418240
 }
 ```
 
-The UI shows it as two bars against the 10 GB free tier. The markup lives in
-`signer/index.html` (the Storage section, with the English and Chinese
-texts in `SIGNER_I18N`) and is folded into the hub page by
-`python tools/build-hub.py`.
+The UI shows it as two bars against the 10 GB free tier: **R2 - IPA signer**
+and **B2 - games collection**. The markup lives in `signer/index.html` (the
+Storage section, with the English and Chinese texts in `SIGNER_I18N`) and is
+folded into the hub page by `python tools/build-hub.py`.
 
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| The upload fails with a CORS error in the browser console | the S3-compatible CORS rules are missing or have the wrong origin | `b2\b2-setup.ps1` (step 5), then check `b2\b2-status.ps1` |
+| The upload fails with a CORS error in the browser console | the CORS rules of the R2 staging bucket are missing or have the wrong origin | set them on the bucket in the Cloudflare dashboard (or with the S3 API: `PutBucketCors` with `PUT`/`GET`/`POST`/`HEAD` and the ETag exposed) |
 | `aws s3 cp` returns `SignatureDoesNotMatch` | wrong region (`auto` is R2-only) or the key is not S3-compatible | set `B2_REGION` to the bucket's real region and use an S3-compatible key |
 | The Worker answers `B2 is not configured` | the Worker secrets are missing | `npx wrangler secret put B2_ACCESS_KEY_ID` / `B2_SECRET_ACCESS_KEY` in `worker/` |
 | `/api/storage` shows `b2.configured = false` | same as above | after setting the secrets, redeploy is not needed - secrets take effect on the next request |
+| `b2 bucket create` fails with `no_payment_history` | Backblaze only allows a public bucket after the first payment | keep the bucket private - the Worker streams the files out of it |

@@ -2,8 +2,8 @@
  * Cloudflare Worker - API Gateway for Serverless IPA Signer
  *
  * Handles:
- * - Backblaze B2 uploads (chunked multipart) and downloads
  * - R2 uploads (chunked multipart) and downloads
+ * - Backblaze B2 downloads (the games collection)
  * - R2 file listing
  * - Build registry (metadata for every signed build)
  * - Admin area (login, list every signed build, publish to the Games tab)
@@ -11,18 +11,25 @@
  * - Storage usage report (how full R2 and B2 are)
  * - CORS handling
  *
- * Storage split (both providers are talked to with the same S3 API code):
+ * Storage split:
  *
- *   R2 (Cloudflare, 10 GB free, public via r2.dev)
- *     - signed/            the approved games: signed IPA + manifest + install page
- *     - builds-registry/   the metadata of every signed build
- *     - admin/             the publish state
- *   B2 (Backblaze, 10 GB free, private)
- *     - uploads/ipas/      the unsigned IPAs the users upload
- *     - uploads/dylibs/    the dylibs / tweaks the users upload
+ *   R2 (Cloudflare, 10 GB free) - the IPA signer
+ *     - korridor-staging/    the user uploads (unsigned IPAs + dylibs), in a
+ *                            private bucket. The signing runner downloads
+ *                            them from here: the R2 egress is free, while a
+ *                            download from B2 runs into the B2 bandwidth cap.
+ *     - korridor-private/    the hub page (the web UI)
  *
- * The user uploads are the big, disposable files, so they live in B2 and the
- * 10 GB of R2 is reserved for the games that are actually published.
+ *   B2 (Backblaze, 10 GB free, private) - the games collection
+ *     - signed/              the approved apps: the signed IPA, the OTA
+ *                            manifest and the install page
+ *     - builds-registry/     the metadata of every signed build
+ *     - admin/               the publish state
+ *
+ * The approved apps are stored in B2 and are downloaded from there: the
+ * Worker streams them out of the bucket (the /games/<key> route). Backblaze
+ * only allows a public bucket once the account has a payment history, so
+ * until then the Worker is the public face of the collection.
  *
  * It also runs a scheduled cleanup (see the cron trigger in wrangler.toml):
  * every hour it removes the staged uploads and the unfinished multipart
@@ -30,15 +37,15 @@
  * that are never used.
  */
 
-// How long a staged upload (R2: builds/u..., B2: uploads/ipas/...) may stay
-// in the bucket.
+// How long a staged upload (the unsigned IPAs in the R2 staging bucket) may
+// stay in the bucket.
 const STAGED_UPLOAD_MAX_AGE_MS = 2 * 60 * 60 * 1000; // 2 hours
 // How long an unfinished multipart upload may keep its parts.
 const OPEN_UPLOAD_MAX_AGE_MS = 60 * 60 * 1000; // 1 hour
-// The uploads in B2 are kept a little longer than the staged ones in R2, so
-// an IPA that was uploaded for a signing run can still be re-used the same
-// day.
-const B2_STAGED_UPLOAD_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours
+// How long a staged dylib stays in the staging bucket. The dylibs are small
+// and reading them from R2 is free, so they are kept a little longer than
+// the staged IPAs.
+const STAGING_DYLIB_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours
 // The free tier of both providers.
 const FREE_TIER_BYTES = 10 * 1024 * 1024 * 1024; // 10 GB
 
@@ -67,12 +74,14 @@ export default {
         return await handleR2(request, env, path, corsHeaders);
       }
 
-      // Backblaze B2 uploads / downloads (the user uploads live here)
-      if (path.startsWith('/api/b2/')) {
-        return await handleB2(request, env, path, corsHeaders);
+      // The staging bucket: the private copy of the user uploads on their way
+      // to the signing runner. The runner downloads from here, because the
+      // R2 egress is free while a B2 download runs into the B2 bandwidth cap.
+      if (path.startsWith('/api/staging/')) {
+        return await handleStaging(request, env, path, corsHeaders);
       }
 
-      // How much space is used in R2 (published games) and in B2 (user uploads)
+      // How much space is used in R2 (the IPA signer) and in B2 (the games)
       if (path === '/api/storage') {
         return await handleStorage(request, env, corsHeaders);
       }
@@ -90,6 +99,14 @@ export default {
       // Public list of builds that were published to the Games tab
       if (path === '/api/games') {
         return await handleGames(request, env, corsHeaders);
+      }
+
+      // The approved apps themselves: GET /games/<key> streams the object
+      // out of the B2 games bucket. Backblaze only hands out a public bucket
+      // once the account has a payment history, so the Worker is the public
+      // face of the collection.
+      if (path.startsWith('/games/')) {
+        return await handleGameFile(request, env, path, corsHeaders);
       }
 
       // Health check
@@ -128,10 +145,9 @@ export default {
 /**
  * Delete the staged uploads and abort the unfinished multipart uploads.
  *
- * The limits can be overridden with the STAGED_UPLOAD_MAX_AGE_MS and
- * OPEN_UPLOAD_MAX_AGE_MS variables (milliseconds). B2 has its own limit
- * (B2_STAGED_UPLOAD_MAX_AGE_MS) because the user uploads are kept a little
- * longer than the staged ones in R2.
+ * The limits can be overridden with the STAGED_UPLOAD_MAX_AGE_MS (the staged
+ * IPAs), STAGING_DYLIB_MAX_AGE_MS (the dylibs) and OPEN_UPLOAD_MAX_AGE_MS
+ * (the unfinished multipart uploads) variables (milliseconds).
  */
 async function cleanupStagedUploads(env) {
   const bucket = env.R2_BUCKET;
@@ -160,6 +176,31 @@ async function cleanupStagedUploads(env) {
     }
   }
 
+  // The staging bucket: the user uploads that no signing run picked up (or
+  // did not finish with) are removed after the staged upload time. The
+  // dylibs are kept a little longer: they are small and reading them from
+  // R2 is free, while a B2 download uses the B2 bandwidth.
+  const staging = env.R2_STAGING_BUCKET;
+  if (staging) {
+    const dylibMaxAge = Number(env.STAGING_DYLIB_MAX_AGE_MS || STAGING_DYLIB_MAX_AGE_MS);
+    for (const prefix of ['uploads/ipas/', 'uploads/dylibs/']) {
+      const maxAge = prefix === 'uploads/dylibs/' ? dylibMaxAge : stagedMaxAge;
+      let cursor;
+      for (let round = 0; round < 10; round++) {
+        const listed = await staging.list({ prefix, limit: 1000, cursor });
+        for (const object of listed.objects || []) {
+          const uploaded = object.uploaded ? object.uploaded.getTime() : 0;
+          if (uploaded && now - uploaded > maxAge) {
+            await staging.delete(object.key);
+            deletedObjects.push(object.key);
+          }
+        }
+        if (!listed.truncated || !listed.cursor) break;
+        cursor = listed.cursor;
+      }
+    }
+  }
+
   // Unfinished multipart uploads: their parts take up space until R2 aborts
   // them a week later.
   const uploads = await listMultipartUploads(r2Target(env), 'builds/u');
@@ -168,6 +209,19 @@ async function cleanupStagedUploads(env) {
     if (!started || now - started > openMaxAge) {
       const ok = await abortMultipartUpload(r2Target(env), upload.key, upload.uploadId);
       if (ok) abortedUploads.push(upload.key);
+    }
+  }
+
+  // The same for the unfinished uploads in the staging bucket.
+  if (staging) {
+    const stagingTarget = r2StagingTarget(env);
+    const stagingUploads = await listMultipartUploads(stagingTarget, 'uploads/');
+    for (const upload of stagingUploads) {
+      const started = upload.initiated ? upload.initiated.getTime() : 0;
+      if (!started || now - started > openMaxAge) {
+        const ok = await abortMultipartUpload(stagingTarget, upload.key, upload.uploadId);
+        if (ok) abortedUploads.push(upload.key);
+      }
     }
   }
 
@@ -183,14 +237,15 @@ async function cleanupStagedUploads(env) {
 }
 
 /**
- * Clean up the user uploads in B2.
+ * Clean up the B2 games bucket.
  *
- * The staged IPAs (uploads/ipas/...) are only needed until the signing run
- * picked them up, the dylibs (uploads/dylibs/...) are kept because they are
- * small and are reused by later runs.
+ * The approved apps stay in B2 for good, so nothing is deleted here. What
+ * can pile up are the parts of multipart uploads that were never finished:
+ * the workflow uploads the signed IPA with 'aws s3 cp', which uses a
+ * multipart upload for the big files.
  */
 async function cleanupB2Uploads(env, now) {
-  const target = b2Target(env);
+  const target = b2GamesTarget(env);
   const deletedObjects = [];
   const abortedUploads = [];
 
@@ -199,26 +254,10 @@ async function cleanupB2Uploads(env, now) {
     return { deletedObjects, abortedUploads };
   }
 
-  const maxAge = Number(env.B2_STAGED_UPLOAD_MAX_AGE_MS || B2_STAGED_UPLOAD_MAX_AGE_MS);
   const openMaxAge = Number(env.OPEN_UPLOAD_MAX_AGE_MS || OPEN_UPLOAD_MAX_AGE_MS);
 
-  // Old staged IPAs.
-  let cursor;
-  for (let round = 0; round < 10; round++) {
-    const listed = await listB2Objects(target, 'uploads/ipas/', 1000, cursor);
-    for (const object of listed.objects) {
-      const uploaded = Date.parse(object.uploaded || '') || 0;
-      if (uploaded && now - uploaded > maxAge) {
-        const ok = await deleteB2Object(target, object.key);
-        if (ok) deletedObjects.push(object.key);
-      }
-    }
-    if (!listed.truncated || !listed.cursor) break;
-    cursor = listed.cursor;
-  }
-
   // Multipart uploads that were started but never finished.
-  const uploads = await listMultipartUploads(target, 'uploads/');
+  const uploads = await listMultipartUploads(target, '');
   for (const upload of uploads) {
     const started = upload.initiated ? upload.initiated.getTime() : 0;
     if (!started || now - started > openMaxAge) {
@@ -230,14 +269,42 @@ async function cleanupB2Uploads(env, now) {
   return { deletedObjects, abortedUploads };
 }
 
+/**
+ * The two R2 buckets are served by the same code:
+ *
+ *   /api/r2/       the games bucket (public through its r2.dev URL)
+ *   /api/staging/  the staging bucket (private: the user uploads live here
+ *                  while the signing runner picks them up)
+ */
 async function handleR2(request, env, path, corsHeaders) {
+  return handleR2Bucket(request, env, path, corsHeaders, {
+    bucket: env.R2_BUCKET,
+    target: r2Target(env),
+    base: '/api/r2/',
+    label: 'R2',
+  });
+}
+
+async function handleStaging(request, env, path, corsHeaders) {
+  return handleR2Bucket(request, env, path, corsHeaders, {
+    bucket: env.R2_STAGING_BUCKET,
+    target: r2StagingTarget(env),
+    base: '/api/staging/',
+    label: 'R2 staging',
+  });
+}
+
+async function handleR2Bucket(request, env, path, corsHeaders, options) {
   const url = new URL(request.url);
-  const action = path.replace('/api/r2/', '');
-  const bucket = env.R2_BUCKET;
-  const bucketName = env.R2_BUCKET_NAME || 'korridor-private';
+  const action = path.replace(options.base, '');
+  const bucket = options.bucket;
+  const target = options.target;
 
   if (!bucket) {
-    return jsonResponse({ error: 'R2 bucket not configured' }, { status: 500, headers: corsHeaders });
+    return jsonResponse(
+      { error: `${options.label} bucket not configured` },
+      { status: 500, headers: corsHeaders }
+    );
   }
 
   // GET /api/r2/presign?key=...&action=put|get&expires=3600
@@ -250,7 +317,7 @@ async function handleR2(request, env, path, corsHeaders) {
       return jsonResponse({ error: 'key parameter required' }, { status: 400, headers: corsHeaders });
     }
 
-    const signedUrl = await createPresignedUrl(r2Target(env), key, actionType, expires);
+    const signedUrl = await createPresignedUrl(target, key, actionType, expires);
     return jsonResponse({ url: signedUrl, key, action: actionType, expires }, corsHeaders);
   }
 
@@ -353,7 +420,7 @@ async function handleR2(request, env, path, corsHeaders) {
     const contentType = url.searchParams.get('contentType') || 'application/octet-stream';
     const size = parseInt(url.searchParams.get('size') || '0', 10);
 
-    const uploadId = await createMultipartUpload(r2Target(env), key, contentType);
+    const uploadId = await createMultipartUpload(target, key, contentType);
     if (!uploadId) {
       return jsonResponse({ error: 'Could not start the multipart upload' }, { status: 502, headers: corsHeaders });
     }
@@ -368,7 +435,7 @@ async function handleR2(request, env, path, corsHeaders) {
 
     // Hand out the first batch of part URLs right away so the client can
     // start uploading without a second round trip.
-    const urls = await presignUploadParts(r2Target(env), key, uploadId, 1, Math.min(20, partCount));
+    const urls = await presignUploadParts(target, key, uploadId, 1, Math.min(20, partCount));
 
     return jsonResponse({
       uploadId,
@@ -377,197 +444,6 @@ async function handleR2(request, env, path, corsHeaders) {
       partCount,
       urls,
     }, corsHeaders);
-  }
-
-  if (action === 'multipart/presign' && request.method === 'POST') {
-    const key = url.searchParams.get('key');
-    const uploadId = url.searchParams.get('uploadId');
-    if (!key || !uploadId) {
-      return jsonResponse({ error: 'key and uploadId are required' }, { status: 400, headers: corsHeaders });
-    }
-    const from = parseInt(url.searchParams.get('from') || '1', 10);
-    const count = Math.min(100, parseInt(url.searchParams.get('count') || '20', 10));
-    const urls = await presignUploadParts(r2Target(env), key, uploadId, from, count);
-    return jsonResponse({ urls }, corsHeaders);
-  }
-
-  if (action === 'multipart/complete' && request.method === 'POST') {
-    const key = url.searchParams.get('key');
-    const uploadId = url.searchParams.get('uploadId');
-    if (!key || !uploadId) {
-      return jsonResponse({ error: 'key and uploadId are required' }, { status: 400, headers: corsHeaders });
-    }
-    const body = await request.json();
-    const parts = Array.isArray(body.parts) ? body.parts : [];
-    if (!parts.length) {
-      return jsonResponse({ error: 'parts are required' }, { status: 400, headers: corsHeaders });
-    }
-    parts.sort((a, b) => a.partNumber - b.partNumber);
-    const ok = await completeMultipartUpload(r2Target(env), key, uploadId, parts);
-    if (!ok) {
-      return jsonResponse({ error: 'Could not complete the multipart upload' }, { status: 502, headers: corsHeaders });
-    }
-    return jsonResponse({ success: true, key }, corsHeaders);
-  }
-
-  if (action === 'multipart/abort' && (request.method === 'DELETE' || request.method === 'POST')) {
-    const key = url.searchParams.get('key');
-    const uploadId = url.searchParams.get('uploadId');
-    if (!key || !uploadId) {
-      return jsonResponse({ error: 'key and uploadId are required' }, { status: 400, headers: corsHeaders });
-    }
-    await abortMultipartUpload(r2Target(env), key, uploadId);
-    return jsonResponse({ success: true, key }, corsHeaders);
-  }
-
-  return jsonResponse({ error: 'Invalid R2 action' }, { status: 400, headers: corsHeaders });
-}
-
-/* ------------------------------------------------------------------- B2 */
-
-/**
- * Backblaze B2 - the storage for the user uploads.
- *
- * The user uploads the unsigned IPAs and the dylibs here, because they are
- * the big disposable files. The approved games stay in R2.
- *
- * B2 is talked to with its S3 compatible API, so the same SigV4 code as for
- * R2 is used. The bucket is private: nothing is served from a public URL,
- * the browser only gets short lived signed URLs.
- */
-async function handleB2(request, env, path, corsHeaders) {
-  const url = new URL(request.url);
-  const action = path.replace('/api/b2/', '');
-  const target = b2Target(env);
-
-  if (!targetConfigured(target)) {
-    return jsonResponse(
-      { error: 'B2 is not configured. Set B2_ACCESS_KEY_ID and B2_SECRET_ACCESS_KEY.' },
-      { status: 500, headers: corsHeaders }
-    );
-  }
-
-  // GET /api/b2/presign?key=...&action=put|get&expires=3600
-  if (action === 'presign') {
-    const key = url.searchParams.get('key');
-    const actionType = url.searchParams.get('action') || 'put';
-    const expires = Math.min(parseInt(url.searchParams.get('expires') || '3600', 10), 604800);
-
-    if (!key) {
-      return jsonResponse({ error: 'key parameter required' }, { status: 400, headers: corsHeaders });
-    }
-
-    try {
-      const signedUrl = await createPresignedUrl(target, key, actionType, expires);
-      return jsonResponse({ url: signedUrl, key, action: actionType, expires }, corsHeaders);
-    } catch (e) {
-      return jsonResponse({ error: e.message }, { status: 500, headers: corsHeaders });
-    }
-  }
-
-  // GET /api/b2/list?prefix=...&limit=100
-  if (action === 'list') {
-    const prefix = url.searchParams.get('prefix') || '';
-    const limit = parseInt(url.searchParams.get('limit') || '100', 10);
-    const cursor = url.searchParams.get('cursor');
-
-    const objects = await listB2Objects(target, prefix, limit, cursor);
-    return jsonResponse(objects, corsHeaders);
-  }
-
-  // DELETE /api/b2/delete?key=...
-  if (action === 'delete' && request.method === 'DELETE') {
-    const key = url.searchParams.get('key');
-    if (!key) {
-      return jsonResponse({ error: 'key parameter required' }, { status: 400, headers: corsHeaders });
-    }
-    const ok = await deleteB2Object(target, key);
-    if (!ok) {
-      return jsonResponse({ error: 'Could not delete the object' }, { status: 502, headers: corsHeaders });
-    }
-    return jsonResponse({ success: true, key }, corsHeaders);
-  }
-
-  // POST /api/b2/upload?key=... - small files straight through the Worker.
-  // Workers cap the request body at 100 MB, so the big IPAs use the
-  // multipart endpoints below.
-  if (action === 'upload' && request.method === 'POST') {
-    const key = url.searchParams.get('key');
-    if (!key) {
-      return jsonResponse({ error: 'key parameter required' }, { status: 400, headers: corsHeaders });
-    }
-    if (!request.body) {
-      return jsonResponse({ error: 'request body required' }, { status: 400, headers: corsHeaders });
-    }
-    const bytes = new Uint8Array(await request.arrayBuffer());
-    const result = await s3Request(
-      target, 'PUT', key, [], bytes,
-      { 'Content-Type': request.headers.get('Content-Type') || 'application/octet-stream' }
-    );
-    if (!result.ok) {
-      return jsonResponse({ error: `B2 upload failed: ${result.error}` }, { status: 502, headers: corsHeaders });
-    }
-    return jsonResponse({ success: true, key }, corsHeaders);
-  }
-
-  // GET /api/b2/object?key=... - stream an object through the Worker.
-  // Used as the download fallback for the signing runner.
-  if (action === 'object' && request.method === 'GET') {
-    const key = url.searchParams.get('key');
-    if (!key) {
-      return jsonResponse({ error: 'key parameter required' }, { status: 400, headers: corsHeaders });
-    }
-    const range = request.headers.get('Range');
-    const resp = await signedFetch(target, 'GET', key, [], range ? { Range: range } : {});
-    if (!resp.ok) {
-      const text = await resp.text();
-      return jsonResponse({ error: `B2 download failed: ${text.slice(0, 300)}` }, { status: resp.status, headers: corsHeaders });
-    }
-    const headers = new Headers(corsHeaders);
-    headers.set('Content-Type', resp.headers.get('Content-Type') || 'application/octet-stream');
-    headers.set('Accept-Ranges', 'bytes');
-    headers.set('Cache-Control', 'no-cache');
-    if (resp.headers.get('Content-Range')) headers.set('Content-Range', resp.headers.get('Content-Range'));
-    if (resp.headers.get('Content-Length')) headers.set('Content-Length', resp.headers.get('Content-Length'));
-    return new Response(resp.body, { status: 200, headers });
-  }
-
-  // ---------------------------------------------------------------------
-  // Multipart upload - used for the IPAs, which are bigger than the
-  // 100 MB body limit of a Worker request.
-  //
-  //   POST   /api/b2/multipart/init?key=...        -> { uploadId, key, partSize, partCount, urls }
-  //   POST   /api/b2/multipart/presign?key=...&uploadId=...&from=1&count=20
-  //                                                -> { urls: [{ partNumber, url }] }
-  //   POST   /api/b2/multipart/complete?key=...&uploadId=...  body: { parts: [...] }
-  //   DELETE /api/b2/multipart/abort?key=...&uploadId=...
-  //   POST   /api/b2/multipart/abort?key=...&uploadId=...  (same thing, so
-  //           the browser can send it with sendBeacon when the page closes)
-  // ---------------------------------------------------------------------
-  if (action === 'multipart/init' && request.method === 'POST') {
-    const key = url.searchParams.get('key');
-    if (!key) {
-      return jsonResponse({ error: 'key parameter required' }, { status: 400, headers: corsHeaders });
-    }
-    const contentType = url.searchParams.get('contentType') || 'application/octet-stream';
-    const size = parseInt(url.searchParams.get('size') || '0', 10);
-
-    const uploadId = await createMultipartUpload(target, key, contentType);
-    if (!uploadId) {
-      return jsonResponse({ error: 'Could not start the multipart upload' }, { status: 502, headers: corsHeaders });
-    }
-
-    // 8 MiB per part: above the 5 MiB minimum that R2 and B2 ask for on
-    // every part except the last, and small enough for a smooth progress bar.
-    const requestedPartSize = parseInt(url.searchParams.get('partSize') || '0', 10);
-    const partSize = requestedPartSize >= 5 * 1024 * 1024
-      ? requestedPartSize
-      : 8 * 1024 * 1024;
-    const partCount = size > 0 ? Math.ceil(size / partSize) : 1;
-
-    const urls = await presignUploadParts(target, key, uploadId, 1, Math.min(20, partCount));
-
-    return jsonResponse({ uploadId, key, partSize, partCount, urls }, corsHeaders);
   }
 
   if (action === 'multipart/presign' && request.method === 'POST') {
@@ -611,7 +487,104 @@ async function handleB2(request, env, path, corsHeaders) {
     return jsonResponse({ success: true, key }, corsHeaders);
   }
 
-  return jsonResponse({ error: 'Invalid B2 action' }, { status: 400, headers: corsHeaders });
+  return jsonResponse({ error: 'Invalid R2 action' }, { status: 400, headers: corsHeaders });
+}
+
+/* ------------------------------------------------------- B2 games bucket */
+
+/**
+ * The approved apps, served out of the Backblaze bucket.
+ *
+ * Backblaze only hands out a public bucket once the account has a payment
+ * history, so the Worker streams the files: the bytes come from B2, the URL
+ * is permanent and the bucket itself stays private.
+ */
+async function handleGameFile(request, env, path, corsHeaders) {
+  const target = b2GamesTarget(env);
+  if (!targetConfigured(target)) {
+    return jsonResponse(
+      { error: 'B2 is not configured. Set B2_ACCESS_KEY_ID and B2_SECRET_ACCESS_KEY.' },
+      { status: 500, headers: corsHeaders }
+    );
+  }
+
+  const key = decodeURIComponent(path.replace('/games/', ''));
+  if (!key || key.includes('..')) {
+    return jsonResponse({ error: 'Not Found' }, { status: 404, headers: corsHeaders });
+  }
+
+  const range = request.headers.get('Range');
+  const object = await b2GetObject(target, key, range);
+  if (!object.ok) {
+    return jsonResponse(
+      { error: object.error || 'Object not found', key },
+      { status: object.status || 404, headers: corsHeaders }
+    );
+  }
+
+  const headers = new Headers(corsHeaders);
+  headers.set('Content-Type', object.contentType || 'application/octet-stream');
+  headers.set('Accept-Ranges', 'bytes');
+  headers.set('Cache-Control', 'public,max-age=31536000,immutable');
+  if (object.contentLength) headers.set('Content-Length', String(object.contentLength));
+  if (object.contentRange) headers.set('Content-Range', object.contentRange);
+  // 206 when the client asked for a part of the file, 200 for the whole one.
+  return new Response(object.body, { status: object.status || 200, headers });
+}
+
+/**
+ * Read an object from a B2 bucket.
+ *
+ * The S3 API is used directly (the R2 binding cannot read B2). A Range
+ * header is passed through, so the admin can probe the central directory of
+ * a big IPA without downloading the whole file. The body is streamed back,
+ * so a 600 MB IPA does not have to fit into the memory of the Worker.
+ */
+async function b2GetObject(target, key, range) {
+  const extra = {};
+  if (range) extra.Range = range;
+
+  const resp = await s3Fetch(target, 'GET', key, [], '', extra);
+  if (!resp.ok && resp.status !== 206) {
+    const text = await resp.text();
+    return { ok: false, status: resp.status, error: text.slice(0, 300) };
+  }
+  return {
+    ok: true,
+    status: resp.status,
+    body: resp.body,
+    contentType: resp.headers.get('Content-Type') || '',
+    contentLength: resp.headers.get('Content-Length') || '',
+    contentRange: resp.headers.get('Content-Range') || '',
+  };
+}
+
+/** Read a small object (a JSON document) from a B2 bucket. */
+async function b2GetJson(target, key) {
+  const object = await b2GetObject(target, key);
+  if (!object.ok) return null;
+  try {
+    const text = await new Response(object.body).text();
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/** Write a small object (a JSON document) to a B2 bucket. */
+async function b2PutJson(target, key, value) {
+  const bytes = new TextEncoder().encode(JSON.stringify(value, null, 2));
+  const result = await s3Request(
+    target, 'PUT', key, [], bytes, { 'Content-Type': 'application/json' }
+  );
+  return result.ok;
+}
+
+/** The size of an object in a B2 bucket (0 when it does not exist). */
+async function b2ObjectSize(target, key) {
+  const resp = await s3Fetch(target, 'HEAD', key, [], '', {});
+  if (!resp.ok) return 0;
+  return Number(resp.headers.get('Content-Length') || 0);
 }
 
 /**
@@ -677,70 +650,14 @@ async function deleteB2Object(target, key) {
   return result.ok;
 }
 
-/**
- * A signed GET that returns the raw Response, so the body can be streamed
- * back to the caller instead of being read into a string.
- */
-async function signedFetch(target, method, key, pairs, extraHeaders) {
-  if (!targetConfigured(target)) {
-    return new Response('B2 is not configured', { status: 500 });
-  }
-  const accessKeyId = target.accessKeyId;
-  const secretAccessKey = target.secretAccessKey;
-  const region = target.region;
-  const service = 's3';
-  const algorithm = 'AWS4-HMAC-SHA256';
-
-  const host = new URL(target.endpoint).host;
-  const canonicalUri = key
-    ? `/${target.bucket}/${key.split('/').map(awsEncode).join('/')}`
-    : target.listUri;
-  const canonicalQuery = canonicalQueryString(pairs);
-  const payloadHash = await sha256Hex('');
-  const dateStamp = new Date().toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
-
-  const headerMap = {
-    'host': host,
-    'x-amz-content-sha256': payloadHash,
-    'x-amz-date': dateStamp,
-  };
-  for (const [name, value] of Object.entries(extraHeaders || {})) {
-    headerMap[name.toLowerCase()] = value;
-  }
-  const signedHeaderNames = Object.keys(headerMap).sort();
-  const canonicalHeaders = signedHeaderNames.map((n) => `${n}:${headerMap[n]}\n`).join('');
-  const signedHeaders = signedHeaderNames.join(';');
-
-  const canonicalRequest = `${method}\n${canonicalUri}\n${canonicalQuery}\n${canonicalHeaders}\n${signedHeaders}\n${payloadHash}`;
-  const shortDate = dateStamp.slice(0, 8);
-  const credentialScope = `${shortDate}/${region}/${service}/aws4_request`;
-  const stringToSign = `${algorithm}\n${dateStamp}\n${credentialScope}\n${await sha256Hex(canonicalRequest)}`;
-
-  const kDate = await hmac('AWS4' + secretAccessKey, shortDate);
-  const kRegion = await hmac(kDate, region);
-  const kService = await hmac(kRegion, service);
-  const kSigning = await hmac(kService, 'aws4_request');
-  const signature = toHex(await hmac(kSigning, stringToSign));
-
-  const authorization =
-    `${algorithm} Credential=${accessKeyId}/${credentialScope}, ` +
-    `SignedHeaders=${signedHeaders}, Signature=${signature}`;
-
-  const headers = { ...headerMap, 'Authorization': authorization };
-  delete headers.host;
-
-  const url = `${target.endpoint}${canonicalUri}${canonicalQuery ? `?${canonicalQuery}` : ''}`;
-  return fetch(url, { method, headers });
-}
-
 /* --------------------------------------------------------------- storage */
 
 /**
  * GET /api/storage - how much space is used where.
  *
- * R2 holds the approved games, B2 holds the user uploads. Both are shown
- * with their free tier so the page can point out when a bucket is running
- * full.
+ * R2 is the IPA signer (the user uploads in the staging bucket) and B2 is
+ * the games collection. Both are shown with their free tier so the page can
+ * point out when a bucket is running full.
  */
 async function handleStorage(request, env, corsHeaders) {
   const r2 = await r2Usage(env);
@@ -748,48 +665,17 @@ async function handleStorage(request, env, corsHeaders) {
   return jsonResponse({ r2, b2, freeTierBytes: FREE_TIER_BYTES }, corsHeaders);
 }
 
-/** How much of the R2 bucket is used by the published games. */
+/**
+ * How much of R2 is used.
+ *
+ * R2 is the IPA signer: the user uploads wait in the staging bucket until
+ * the signing runner picks them up, and the hub page lives in the second
+ * bucket.
+ */
 async function r2Usage(env) {
-  const bucket = env.R2_BUCKET;
   const usage = {
-    configured: !!bucket,
-    bucket: env.R2_BUCKET_NAME || 'korridor-private',
-    bytes: 0,
-    objects: 0,
-    games: 0,
-    gamesBytes: 0,
-    error: '',
-  };
-  if (!bucket) return usage;
-
-  try {
-    let cursor;
-    for (let round = 0; round < 10; round++) {
-      const listed = await bucket.list({ limit: 1000, cursor });
-      for (const object of listed.objects || []) {
-        usage.bytes += object.size || 0;
-        usage.objects++;
-        if (object.key.startsWith('signed/')) {
-          usage.games++;
-          usage.gamesBytes += object.size || 0;
-        }
-      }
-      if (!listed.truncated || !listed.cursor) break;
-      cursor = listed.cursor;
-    }
-  } catch (e) {
-    usage.error = e.message;
-  }
-  return usage;
-}
-
-/** How much of the B2 bucket is used by the user uploads. */
-async function b2Usage(env) {
-  const target = b2Target(env);
-  const usage = {
-    configured: targetConfigured(target),
-    bucket: target.bucket,
-    region: target.region,
+    configured: !!env.R2_STAGING_BUCKET,
+    bucket: env.R2_STAGING_BUCKET_NAME || 'korridor-staging',
     bytes: 0,
     objects: 0,
     ipas: 0,
@@ -798,8 +684,59 @@ async function b2Usage(env) {
     dylibsBytes: 0,
     error: '',
   };
+
+  const buckets = [
+    { bucket: env.R2_STAGING_BUCKET, prefix: 'uploads/' },
+    { bucket: env.R2_BUCKET, prefix: '' },
+  ];
+
+  for (const entry of buckets) {
+    if (!entry.bucket) continue;
+    try {
+      let cursor;
+      for (let round = 0; round < 10; round++) {
+        const listed = await entry.bucket.list({
+          prefix: entry.prefix,
+          limit: 1000,
+          cursor,
+        });
+        for (const object of listed.objects || []) {
+          usage.bytes += object.size || 0;
+          usage.objects++;
+          if (object.key.startsWith('uploads/ipas/')) {
+            usage.ipas++;
+            usage.ipasBytes += object.size || 0;
+          } else if (object.key.startsWith('uploads/dylibs/')) {
+            usage.dylibs++;
+            usage.dylibsBytes += object.size || 0;
+          }
+        }
+        if (!listed.truncated || !listed.cursor) break;
+        cursor = listed.cursor;
+      }
+    } catch (e) {
+      usage.error = e.message;
+    }
+  }
+  return usage;
+}
+
+/** How much of the B2 bucket is used by the games collection. */
+async function b2Usage(env) {
+  const target = b2GamesTarget(env);
+  const usage = {
+    configured: targetConfigured(target),
+    bucket: target.bucket,
+    region: target.region,
+    bytes: 0,
+    objects: 0,
+    games: 0,
+    gamesBytes: 0,
+    error: '',
+  };
   if (!usage.configured) return usage;
 
+  const folders = new Set();
   try {
     let cursor;
     for (let round = 0; round < 20; round++) {
@@ -811,12 +748,10 @@ async function b2Usage(env) {
       for (const object of listed.objects) {
         usage.bytes += object.size || 0;
         usage.objects++;
-        if (object.key.startsWith('uploads/ipas/')) {
-          usage.ipas++;
-          usage.ipasBytes += object.size || 0;
-        } else if (object.key.startsWith('uploads/dylibs/')) {
-          usage.dylibs++;
-          usage.dylibsBytes += object.size || 0;
+        if (object.key.startsWith('signed/')) {
+          usage.gamesBytes += object.size || 0;
+          const parts = object.key.split('/');
+          if (parts.length >= 3) folders.add(parts[0] + '/' + parts[1]);
         }
       }
       if (!listed.truncated || !listed.cursor) break;
@@ -825,6 +760,7 @@ async function b2Usage(env) {
   } catch (e) {
     usage.error = e.message;
   }
+  usage.games = folders.size;
   return usage;
 }
 
@@ -855,9 +791,36 @@ function r2Target(env) {
   };
 }
 
-function b2Target(env) {
-  const region = env.B2_REGION || 'us-west-004';
-  const bucket = env.B2_BUCKET_NAME || 'korridor-uploads';
+/**
+ * The staging bucket is the second R2 bucket of this project. It is private
+ * (no r2.dev URL) and holds the user uploads while the signing runner picks
+ * them up: the runner downloads them from R2, which costs nothing, while a
+ * download from B2 runs into the B2 bandwidth cap.
+ */
+function r2StagingTarget(env) {
+  const accountId = env.R2_ACCOUNT_ID;
+  const bucket = env.R2_STAGING_BUCKET_NAME || 'korridor-staging';
+  return {
+    label: 'R2 staging',
+    bucket,
+    endpoint: accountId ? `https://${accountId}.r2.cloudflarestorage.com` : '',
+    region: 'auto',
+    accessKeyId: env.R2_ACCESS_KEY_ID,
+    secretAccessKey: env.R2_SECRET_ACCESS_KEY,
+    listUri: accountId ? `/${bucket}/` : '',
+  };
+}
+
+/**
+ * The Backblaze bucket with the games collection.
+ *
+ * The approved apps, the build registry and the publish state live here.
+ * The bucket is private: the Worker streams the files out of it (see the
+ * /games/<key> route).
+ */
+function b2GamesTarget(env) {
+  const region = env.B2_REGION || 'us-east-005';
+  const bucket = env.B2_GAMES_BUCKET_NAME || 'korridor-games';
   const endpoint = (env.B2_S3_ENDPOINT || `https://s3.${region}.backblazeb2.com`).replace(/\/$/, '');
   return {
     label: 'B2',
@@ -883,15 +846,30 @@ function targetConfigured(target) {
  * addressed from outside the Worker.
  */
 async function s3Request(target, method, key, pairs, body, extraHeaders) {
+  if (!targetConfigured(target)) {
+    return { ok: false, error: `${target.label} credentials are not configured` };
+  }
+
+  const resp = await s3Fetch(target, method, key, pairs, body, extraHeaders);
+  const text = await resp.text();
+  if (!resp.ok) {
+    return { ok: false, status: resp.status, error: text.slice(0, 800) };
+  }
+  return { ok: true, status: resp.status, body: text, headers: resp.headers };
+}
+
+/**
+ * Sign an S3 API request and send it.
+ *
+ * The answer is handed back as it is: a GET of a big file has to be
+ * streamed, not read into a string.
+ */
+async function s3Fetch(target, method, key, pairs, body, extraHeaders) {
   const accessKeyId = target.accessKeyId;
   const secretAccessKey = target.secretAccessKey;
   const region = target.region;
   const service = 's3';
   const algorithm = 'AWS4-HMAC-SHA256';
-
-  if (!targetConfigured(target)) {
-    return { ok: false, error: `${target.label} credentials are not configured` };
-  }
 
   const host = new URL(target.endpoint).host;
   const canonicalUri = key
@@ -934,16 +912,12 @@ async function s3Request(target, method, key, pairs, body, extraHeaders) {
   delete headers.host; // fetch sets the Host header itself
 
   const url = `${target.endpoint}${canonicalUri}${canonicalQuery ? `?${canonicalQuery}` : ''}`;
-  const resp = await fetch(url, {
+  const withoutBody = method === 'GET' || method === 'HEAD' || method === 'DELETE';
+  return fetch(url, {
     method,
     headers,
-    body: method === 'GET' || method === 'DELETE' ? undefined : payloadBytes,
+    body: withoutBody ? undefined : payloadBytes,
   });
-  const text = await resp.text();
-  if (!resp.ok) {
-    return { ok: false, status: resp.status, error: text.slice(0, 800) };
-  }
-  return { ok: true, status: resp.status, body: text };
 }
 
 /** Turn a request body into bytes so it can be hashed and sent as-is. */
@@ -1171,10 +1145,13 @@ function escapeXml(value) {
 async function handleAdmin(request, env, path, corsHeaders) {
   const url = new URL(request.url);
   const action = path.replace('/api/admin/', '');
-  const bucket = env.R2_BUCKET;
+  const bucket = b2GamesTarget(env);
 
-  if (!bucket) {
-    return jsonResponse({ error: 'R2 bucket not configured' }, { status: 500, headers: corsHeaders });
+  if (!targetConfigured(bucket)) {
+    return jsonResponse(
+      { error: 'B2 is not configured. Set B2_ACCESS_KEY_ID and B2_SECRET_ACCESS_KEY.' },
+      { status: 500, headers: corsHeaders }
+    );
   }
 
   // POST /api/admin/login { password } -> { token, expiresAt }
@@ -1211,9 +1188,9 @@ async function handleAdmin(request, env, path, corsHeaders) {
 
   // POST /api/admin/review { id, decision: 'approve' | 'reject' | 'unpublish' }
   //
-  //  approve   - the build stays on R2 and is shown in the Games tab
-  //  reject    - every object of the build is deleted from R2 to free storage
-  //  unpublish - the build stays on R2 but is hidden from the Games tab
+  //  approve   - the build stays in B2 and is shown in the Games tab
+  //  reject    - every object of the build is deleted from B2 to free storage
+  //  unpublish - the build stays in B2 but is hidden from the Games tab
   if (action === 'review' && request.method === 'POST') {
     const body = await request.json();
     const id = String(body.id || '');
@@ -1259,9 +1236,12 @@ async function handleAdmin(request, env, path, corsHeaders) {
 
 // GET /api/games -> the builds an admin published to the Games tab.
 async function handleGames(request, env, corsHeaders) {
-  const bucket = env.R2_BUCKET;
-  if (!bucket) {
-    return jsonResponse({ error: 'R2 bucket not configured' }, { status: 500, headers: corsHeaders });
+  const bucket = b2GamesTarget(env);
+  if (!targetConfigured(bucket)) {
+    return jsonResponse(
+      { error: 'B2 is not configured. Set B2_ACCESS_KEY_ID and B2_SECRET_ACCESS_KEY.' },
+      { status: 500, headers: corsHeaders }
+    );
   }
   const builds = await collectBuilds(bucket, env);
   const games = builds
@@ -1305,10 +1285,10 @@ const dylibCache = new Map();
  */
 async function collectBuilds(bucket, env) {
   const registryDocs = new Map();
-  const registry = await listR2Objects(bucket, REGISTRY_PREFIX, 1000);
+  const registry = await listB2Objects(bucket, REGISTRY_PREFIX, 1000);
   for (const obj of registry.objects) {
     if (!obj.key.endsWith('.json')) continue;
-    const doc = await readJson(bucket, obj.key);
+    const doc = await b2GetJson(bucket, obj.key);
     if (!doc) continue;
     const id = String(doc.id || obj.key.slice(REGISTRY_PREFIX.length).replace(/\.json$/, ''));
     registryDocs.set(id, Object.assign({}, doc, { id }));
@@ -1318,7 +1298,7 @@ async function collectBuilds(bucket, env) {
 
   // Group the published objects by their folder: signed/<version>-<build>-<tag>/
   const folders = new Map();
-  const signed = await listR2Objects(bucket, SIGNED_PREFIX, 1000);
+  const signed = await listB2Objects(bucket, SIGNED_PREFIX, 1000);
   for (const obj of signed.objects) {
     const parts = obj.key.split('/');
     if (parts.length < 3) continue;
@@ -1445,21 +1425,23 @@ function guessBuildNumber(id) {
   return m ? m[1] : '';
 }
 
+/**
+ * The public URL of a game file.
+ *
+ * The games live in the B2 bucket. As long as Backblaze does not allow a
+ * public bucket for this account (it wants a payment history first), the
+ * Worker streams the files out of B2, so the link is the Worker route. When
+ * B2_GAMES_PUBLIC_BASE_URL is set (for example
+ * https://f005.backblazeb2.com/file/korridor-games), the links point
+ * straight at Backblaze instead.
+ */
 function publicUrl(env, key) {
   if (!key) return '';
-  const base = env.R2_PUBLIC_BASE_URL || '';
-  if (!base) return '';
-  return `${base.replace(/\/$/, '')}/${key}`;
-}
-
-async function readJson(bucket, key) {
-  const object = await bucket.get(key);
-  if (!object) return null;
-  try {
-    return await object.json();
-  } catch {
-    return null;
-  }
+  const direct = env.B2_GAMES_PUBLIC_BASE_URL || '';
+  if (direct) return `${direct.replace(/\/$/, '')}/${key}`;
+  const worker = env.GAMES_PUBLIC_BASE_URL || '';
+  if (!worker) return '';
+  return `${worker.replace(/\/$/, '')}/${key}`;
 }
 
 /**
@@ -1471,14 +1453,8 @@ async function readJson(bucket, key) {
  * an admin approves something.
  */
 async function readPublishedState(bucket, strict = false) {
-  const object = await bucket.get(PUBLISHED_KEY);
-  if (!object) return {};           // nothing has been published yet
-  let doc = null;
-  try {
-    doc = await object.json();
-  } catch {
-    doc = null;
-  }
+  const doc = await b2GetJson(bucket, PUBLISHED_KEY);
+  if (doc === null) return {};      // nothing has been published yet
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
     if (strict) throw new Error('admin/published.json is broken: it is not a JSON object');
     return {};
@@ -1487,9 +1463,7 @@ async function readPublishedState(bucket, strict = false) {
 }
 
 async function writePublishedState(bucket, state) {
-  await bucket.put(PUBLISHED_KEY, JSON.stringify(state, null, 2), {
-    httpMetadata: { contentType: 'application/json' },
-  });
+  await b2PutJson(bucket, PUBLISHED_KEY, state);
 }
 
 /**
@@ -1501,39 +1475,38 @@ async function deleteBuild(bucket, id) {
   const removed = [];
 
   // The published objects.
-  const signed = await listR2Objects(bucket, `${SIGNED_PREFIX}${id}/`, 1000);
+  const signed = await listB2Objects(bucket, `${SIGNED_PREFIX}${id}/`, 1000);
   for (const obj of signed.objects) {
-    await bucket.delete(obj.key);
-    removed.push(obj.key);
+    const ok = await deleteB2Object(bucket, obj.key);
+    if (ok) removed.push(obj.key);
   }
 
   // The registry entry.
   const registryKey = `${REGISTRY_PREFIX}${id}.json`;
-  const registry = await bucket.head(registryKey);
-  if (registry) {
-    await bucket.delete(registryKey);
-    removed.push(registryKey);
+  const size = await b2ObjectSize(bucket, registryKey);
+  if (size) {
+    const ok = await deleteB2Object(bucket, registryKey);
+    if (ok) removed.push(registryKey);
   }
 
   return removed;
 }
 
 /**
- * Read the central directory of a zip archive straight out of R2 and report
+ * Read the central directory of a zip archive straight out of B2 and report
  * which `.dylib` files it contains. Uses range requests, so only a few
  * kilobytes are transferred instead of the whole IPA.
  */
 async function probeZipDylibs(bucket, key) {
   try {
-    const head = await bucket.head(key);
-    if (!head || !head.size) return { known: false, dylibs: [] };
-    const size = head.size;
+    const size = await b2ObjectSize(bucket, key);
+    if (!size) return { known: false, dylibs: [] };
 
     const tailLength = Math.min(size, 1024 * 1024);
     const tailOffset = size - tailLength;
-    const tailObject = await bucket.get(key, { range: { offset: tailOffset, length: tailLength } });
-    if (!tailObject) return { known: false, dylibs: [] };
-    const tail = new Uint8Array(await tailObject.arrayBuffer());
+    const tailObject = await b2GetObject(bucket, key, `bytes=${tailOffset}-${size - 1}`);
+    if (!tailObject.ok) return { known: false, dylibs: [] };
+    const tail = new Uint8Array(await new Response(tailObject.body).arrayBuffer());
 
     // End of central directory record: PK\x05\x06
     let eocd = -1;
@@ -1554,9 +1527,9 @@ async function probeZipDylibs(bucket, key) {
     if (cdOffset >= tailOffset && cdOffset + cdSize <= size) {
       cdBytes = tail.subarray(cdOffset - tailOffset, cdOffset - tailOffset + cdSize);
     } else {
-      const cdObject = await bucket.get(key, { range: { offset: cdOffset, length: cdSize } });
-      if (!cdObject) return { known: false, dylibs: [] };
-      cdBytes = new Uint8Array(await cdObject.arrayBuffer());
+      const cdObject = await b2GetObject(bucket, key, `bytes=${cdOffset}-${cdOffset + cdSize - 1}`);
+      if (!cdObject.ok) return { known: false, dylibs: [] };
+      cdBytes = new Uint8Array(await new Response(cdObject.body).arrayBuffer());
     }
 
     const names = [];

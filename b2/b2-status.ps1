@@ -5,9 +5,9 @@
 
 .DESCRIPTION
     Shows the b2 CLI version and account state, the bucket's lifecycle and
-    native CORS rules, the S3-compatible CORS rules (what the browser upload
-    path actually uses), and the current contents of uploads/ipas and
-    uploads/dylibs including any unfinished multipart uploads.
+    native CORS rules, the S3-compatible CORS rules, the contents of the
+    games collection (signed/, builds-registry/ and admin/) and any
+    unfinished multipart uploads.
 
     Needs an authorized b2 CLI (b2-setup.ps1 does this) and python with
     boto3 for the S3 CORS view. The S3 view uses $env:B2_ACCESS_KEY_ID /
@@ -20,7 +20,7 @@
 .PARAMETER Region
     Defaults to the region of the account (read from `b2 account get`).
 .PARAMETER Bucket
-    Defaults to korridor-uploads.
+    Defaults to korridor-games.
 .EXAMPLE
     .\b2-status.ps1
 #>
@@ -29,7 +29,7 @@ param(
     [string]$KeyId,
     [string]$Key,
     [string]$Region,
-    [string]$Bucket = 'korridor-uploads'
+    [string]$Bucket = 'korridor-games'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -71,7 +71,7 @@ $out = & b2 bucket get $Bucket 2>&1
 if ($LASTEXITCODE -ne 0) { $out | ForEach-Object { Write-Host $_ }; exit 1 }
 $out | ForEach-Object { Write-Host "   $_" }
 
-Write-Step 'S3-compatible CORS (what the browser upload path needs)'
+Write-Step 'S3-compatible CORS'
 # The S3 key is read from the account file that b2-setup.ps1 writes, so the
 # status check does not have to ask for it.
 $accountFilePath = Join-Path $HOME '.b2account.key'
@@ -126,14 +126,14 @@ if (python -c "import boto3" 2>$null) {
     Write-Note 'python/boto3 not available - skipped. pip install boto3 to see this.'
 }
 
-Write-Step "Contents of uploads/ipas"
-$out = & b2 ls "b2://$Bucket/uploads/ipas/" -l 2>&1
+Write-Step "Contents of signed/ (the approved apps)"
+$out = & b2 ls "b2://$Bucket/signed/" -l 2>&1
 if ($LASTEXITCODE -ne 0) { $out | ForEach-Object { Write-Host "   $_" } }
 elseif (($out | Out-String).Trim() -eq '') { Write-Host '   (empty)' }
 else { $out | ForEach-Object { Write-Host "   $_" } }
 
-Write-Step "Contents of uploads/dylibs"
-$out = & b2 ls "b2://$Bucket/uploads/dylibs/" -l 2>&1
+Write-Step "Contents of builds-registry/"
+$out = & b2 ls "b2://$Bucket/builds-registry/" -l 2>&1
 if ($LASTEXITCODE -ne 0) { $out | ForEach-Object { Write-Host "   $_" } }
 elseif (($out | Out-String).Trim() -eq '') { Write-Host '   (empty)' }
 else { $out | ForEach-Object { Write-Host "   $_" } }

@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Upload the signed IPA (plus an OTA manifest + install page) to Cloudflare R2.
+# Upload the signed IPA (plus an OTA manifest + install page) to Backblaze B2.
 #
-# Usage: bash scripts/upload-to-r2.sh <signed-ipa-path>
+# This is the games collection: the approved apps live in the B2 bucket and
+# are downloaded from there.
 #
-# Required env: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET
-# Optional env: BUNDLE_ID, VERSION, BUILD_NUMBER, R2_PUBLIC_BASE_URL, PRESIGN_EXPIRES,
-#               REQUEST_ID, GITHUB_RUN_ID, REQUEST_GAMES, REQUESTER, DISPLAY_NAME,
-#               IPA_R2_KEY, DYLIB_R2_KEYS
+# Usage: bash scripts/upload-to-b2.sh <signed-ipa-path>
+#
+# Required env: B2_ACCESS_KEY_ID, B2_SECRET_ACCESS_KEY, B2_BUCKET, B2_REGION
+# Optional env: BUNDLE_ID, VERSION, BUILD_NUMBER, B2_GAMES_PUBLIC_BASE_URL,
+#               GAMES_PUBLIC_BASE_URL, REQUEST_ID, GITHUB_RUN_ID,
+#               REQUEST_GAMES, REQUESTER, DISPLAY_NAME
 
 set -euo pipefail
 
@@ -16,7 +19,7 @@ if [[ -z "$INPUT_IPA" || ! -f "$INPUT_IPA" ]]; then
   exit 1
 fi
 
-for name in R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET; do
+for name in B2_ACCESS_KEY_ID B2_SECRET_ACCESS_KEY B2_BUCKET; do
   if [[ -z "${!name:-}" ]]; then
     echo "Missing required environment variable: $name" >&2
     exit 1
@@ -37,10 +40,10 @@ if ! command -v aws >/dev/null 2>&1; then
   brew install awscli
 fi
 
-export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
-export AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
-export AWS_DEFAULT_REGION=auto
-ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+export AWS_ACCESS_KEY_ID="$B2_ACCESS_KEY_ID"
+export AWS_SECRET_ACCESS_KEY="$B2_SECRET_ACCESS_KEY"
+export AWS_DEFAULT_REGION="${B2_REGION:-us-east-005}"
+ENDPOINT="${B2_S3_ENDPOINT:-https://s3.${AWS_DEFAULT_REGION}.backblazeb2.com}"
 
 # Signed builds live under signed/<version>-<build>/ so they never collide
 # with the unsigned uploads under builds/<version>-<build>-<hash>/.
@@ -112,21 +115,28 @@ fi
 IPA_OBJECT="${OBJECT_PREFIX}/${BUNDLE_ID}.ipa"
 
 # --- upload the IPA ---------------------------------------------------------
-aws s3 cp "$INPUT_IPA" "s3://${R2_BUCKET}/${IPA_OBJECT}" \
+aws s3 cp "$INPUT_IPA" "s3://${B2_BUCKET}/${IPA_OBJECT}" \
   --endpoint-url "$ENDPOINT" --no-progress \
   --content-type application/octet-stream \
   --cache-control 'public,max-age=31536000,immutable'
 
 # --- object URLs ------------------------------------------------------------
-# R2_PUBLIC_BASE_URL points at the bucket's public r2.dev URL. When it is set we
-# use it for the published links so they never expire (presigned URLs are only
-# valid for PRESIGN_EXPIRES seconds).
+# The published links must never expire. Two ways to build them:
+#
+#   B2_GAMES_PUBLIC_BASE_URL  the public download host of the bucket
+#                             (https://f005.backblazeb2.com/file/<bucket>).
+#                             Backblaze only hands that out once the account
+#                             has a payment history.
+#   GAMES_PUBLIC_BASE_URL     the Worker route that streams the file out of
+#                             the private bucket. This is the default.
 object_url() {
   local key="$1"
-  if [[ -n "${R2_PUBLIC_BASE_URL:-}" ]]; then
-    printf '%s/%s' "${R2_PUBLIC_BASE_URL%/}" "$key"
+  if [[ -n "${B2_GAMES_PUBLIC_BASE_URL:-}" ]]; then
+    printf '%s/%s' "${B2_GAMES_PUBLIC_BASE_URL%/}" "$key"
+  elif [[ -n "${GAMES_PUBLIC_BASE_URL:-}" ]]; then
+    printf '%s/%s' "${GAMES_PUBLIC_BASE_URL%/}" "$key"
   else
-    aws s3 presign "s3://${R2_BUCKET}/${key}" \
+    aws s3 presign "s3://${B2_BUCKET}/${key}" \
       --endpoint-url "$ENDPOINT" --expires-in "$PRESIGN_EXPIRES"
   fi
 }
@@ -165,7 +175,7 @@ manifest = {
 Path("artifacts/manifest.plist").write_bytes(plistlib.dumps(manifest, fmt=plistlib.FMT_XML, sort_keys=False))
 PY
 
-aws s3 cp artifacts/manifest.plist "s3://${R2_BUCKET}/${MANIFEST_OBJECT}" \
+aws s3 cp artifacts/manifest.plist "s3://${B2_BUCKET}/${MANIFEST_OBJECT}" \
   --endpoint-url "$ENDPOINT" --no-progress --content-type application/xml \
   --cache-control 'no-cache,max-age=0,must-revalidate'
 
@@ -184,7 +194,7 @@ page = f'''<!doctype html>
 Path("artifacts/index.html").write_text(page, encoding="utf-8")
 PY
 
-aws s3 cp artifacts/index.html "s3://${R2_BUCKET}/${PAGE_OBJECT}" \
+aws s3 cp artifacts/index.html "s3://${B2_BUCKET}/${PAGE_OBJECT}" \
   --endpoint-url "$ENDPOINT" --no-progress --content-type text/html \
   --cache-control 'no-cache,max-age=0,must-revalidate'
 
@@ -244,45 +254,15 @@ record = {
 Path("artifacts/build.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
 PY
 
-aws s3 cp artifacts/build.json "s3://${R2_BUCKET}/builds-registry/${BUILD_ID}.json" \
+aws s3 cp artifacts/build.json "s3://${B2_BUCKET}/builds-registry/${BUILD_ID}.json" \
   --endpoint-url "$ENDPOINT" --no-progress --content-type application/json \
   --cache-control 'no-cache,max-age=0,must-revalidate'
 
 echo "Registered build: ${BUILD_ID} (requestGames=${REQUEST_GAMES_JSON})"
 
-# --- remove the staged upload -------------------------------------------------
-# The unsigned IPA that was uploaded for this run is a temporary copy: the
-# signed build is published under signed/ above, so the upload is deleted here
-# instead of sitting in the bucket and taking up space for good.
-#
-# Only the staging area (builds/u...) is cleaned up. The source IPAs that live
-# under builds/<version>-<build>-<hash>/ are kept on purpose: they are the
-# input for the next signing run.
-STAGED_KEY="${IPA_R2_KEY:-}"
-if [[ "$STAGED_KEY" == builds/u* ]]; then
-  echo "Removing the staged upload s3://${R2_BUCKET}/${STAGED_KEY}"
-  aws s3 rm "s3://${R2_BUCKET}/${STAGED_KEY}" \
-    --endpoint-url "$ENDPOINT" || \
-    echo "::warning::Could not remove the staged upload ${STAGED_KEY}"
-fi
+# The staged upload (the unsigned IPA in the R2 staging bucket) is removed
+# by the workflow itself, right after this script published the build.
 
-# --- remove the uploaded dylibs ----------------------------------------------
-# A dylib that was uploaded for this run is injected into the signed app, so
-# the copy in the bucket is not needed any more.
-if [[ -n "${DYLIB_R2_KEYS:-}" ]]; then
-  IFS=',' read -ra DYLIB_KEYS <<< "$DYLIB_R2_KEYS"
-  for key in "${DYLIB_KEYS[@]}"; do
-    key="$(printf '%s' "$key" | tr -d '[:space:]')"
-    [[ -z "$key" ]] && continue
-    if [[ "$key" == dylibs/* ]]; then
-      echo "Removing the uploaded dylib s3://${R2_BUCKET}/${key}"
-      aws s3 rm "s3://${R2_BUCKET}/${key}" \
-        --endpoint-url "$ENDPOINT" || \
-        echo "::warning::Could not remove the uploaded dylib ${key}"
-    fi
-  done
-fi
-
-echo "Uploaded signed IPA to s3://${R2_BUCKET}/${IPA_OBJECT}"
+echo "Uploaded signed IPA to s3://${B2_BUCKET}/${IPA_OBJECT}"
 echo "Install link: ${INSTALL_LINK}"
 echo "Install page: ${PAGE_URL}"

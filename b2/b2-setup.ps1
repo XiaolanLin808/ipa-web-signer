@@ -11,19 +11,20 @@
          to cache the account; newer CLI versions keep their own cache in
          ~/.b2_account_info and ignore this file). The region is read from
          the account info, so it does not have to be guessed.
-      3. Creates the private bucket 'korridor-uploads' (allPrivate) if it is
-         missing.
+      3. Creates the private bucket 'korridor-games' (allPrivate) if it is
+         missing. This is the games collection: the approved apps (the
+         signed IPA, the OTA manifest and the install page), the build
+         registry and the publish state.
+         A public bucket would be nicer (the files would be downloaded
+         straight from Backblaze), but Backblaze only hands one out once the
+         account has a payment history. Until then the Worker streams the
+         files out of the private bucket.
       4. Sets the CORS rules of the bucket with the S3 compatible API
-         (PutBucketCors). That is the configuration the browser needs,
-         because the page PUTs the multipart parts straight to
-         s3.<region>.backblazeb2.com:
-           PutObject               -> PUT
+         (PutBucketCors), so the files can also be read directly from the
+         browser:
            GetObject               -> GET
-           ListBucket              -> GET on the bucket
-           AbortMultipartUpload    -> DELETE
-           ListBucketMultipartUploads -> GET on the bucket
-         and the ETag header has to be exposed, because the page needs it to
-         finish the multipart upload.
+           HeadObject              -> HEAD
+         and the ETag header is exposed.
 
          Backblaze keeps ONE set of CORS rules per bucket. A rule that was
          written through the native API cannot be read back with
@@ -31,14 +32,16 @@
          exists ("The bucket contains B2 Native CORS rules"). So the script
          writes the S3 compatible rules and, if the bucket still has native
          rules from an earlier run, it clears them first.
-      5. Adds a lifecycle backstop: uploads/ipas/ are hidden after 3 days and
-         deleted after 4. The Worker's hourly cron already removes staged
-         uploads after 24 h - this only covers a Worker that is down.
-      6. Prints the endpoint and the region, plus every value the Worker
+      5. Prints the endpoint and the region, plus every value the Worker
          secrets and the GitHub Actions secrets need.
-      7. With -ApplySecrets it also sets the Cloudflare Worker secrets and
+      6. With -ApplySecrets it also sets the Cloudflare Worker secrets and
          the GitHub repository secrets (the key is piped into wrangler and
          gh, it never appears on a command line).
+
+         The user uploads do NOT live in B2: they wait in the private R2
+         staging bucket until the signing runner picks them up, because the
+         R2 egress is free while a B2 download runs into the B2 bandwidth
+         cap (1 GB per day).
 
     The key used: one Backblaze application key (the master key from
     secure.backblaze.com/B2 works). It needs
@@ -59,7 +62,7 @@
 .PARAMETER Region
     The bucket's B2 region. Read from the account info when it is not given.
 .PARAMETER Bucket
-    Bucket name. Defaults to korridor-uploads.
+    Bucket name. Defaults to korridor-games.
 .PARAMETER AccountFile
     Where the .b2account.key file is written. Defaults to ~/.b2account.key.
 .PARAMETER SkipS3Cors
@@ -72,7 +75,7 @@
     console).
 .PARAMETER ApplySecrets
     Also set the secrets of the Cloudflare Worker and of the GitHub repository
-    (B2_ACCESS_KEY_ID, B2_SECRET_ACCESS_KEY, B2_BUCKET, B2_REGION,
+    (B2_ACCESS_KEY_ID, B2_SECRET_ACCESS_KEY, B2_GAMES_BUCKET, B2_REGION,
     B2_S3_ENDPOINT). The key never has to be pasted into a chat: the script
     asks for it locally and pipes it into wrangler and gh.
 .PARAMETER WorkerDir
@@ -92,7 +95,7 @@ param(
     [string]$KeyId,
     [string]$Key,
     [string]$Region,
-    [string]$Bucket = 'korridor-uploads',
+    [string]$Bucket = 'korridor-games',
     [string]$AccountFile = (Join-Path $HOME '.b2account.key'),
     [switch]$SkipS3Cors,
     [string]$S3KeyId,
@@ -104,16 +107,16 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-# The browser asks the bucket for permission before it puts a part there. The
-# origin it sends is the address the hub page was opened with, and there are
-# several of them: the public r2.dev address, the tailnet address
-# (http://xlin-1:8080) and the local test servers.
+# The games are read through the Worker, so the browser never talks to
+# Backblaze directly. The CORS rules are still set, so the files can be
+# fetched from a page on another address (and so the setup works the same
+# way when the bucket becomes public).
 #
-# Backblaze will not take the tailnet address ("an allowedOrigin doesn't look
-# like an origin" - the host name has no dot in it) and it only accepts the
-# wildcard on its own ("'*' in allowedOrigins, but it's not the only value"),
-# so the wildcard is used. It exposes nothing: the bucket is private and only
-# a signed part URL can write to it.
+# The wildcard is used because Backblaze will not take the tailnet address
+# ("an allowedOrigin doesn't look like an origin" - the host name has no dot
+# in it) and it only accepts the wildcard on its own ("'*' in allowedOrigins,
+# but it's not the only value"). It exposes nothing: the bucket is private
+# and only a signed request can read it.
 $allowedOrigin = '*'
 $tmpDir = Join-Path $env:TEMP "korridor-b2-$PID"
 
@@ -364,7 +367,7 @@ endpoint = os.environ["B2_ENDPOINT"]
 
 config = {"CORSRules": [{
     "AllowedOrigins": origins,
-    "AllowedMethods": ["GET", "PUT", "POST", "DELETE", "HEAD"],
+    "AllowedMethods": ["GET", "HEAD"],
     "AllowedHeaders": ["*"],
     "ExposeHeaders": ["ETag"],
     "MaxAgeSeconds": 3600,
@@ -407,17 +410,17 @@ if not rules:
     Write-Ok "the CORS rules are set for every origin (ETag is exposed)"
 }
 
-# ------------------------------------------------------------- 5. lifecycle
+# ----------------------------------------------------------- 5. lifecycle
 Write-Step '5/7 The lifecycle rule'
-# The rule is a backstop for a Worker that is down. The Worker itself removes
-# a staged upload 24 hours after it was uploaded.
-$lifecycleRule = '{"fileNamePrefix":"uploads/ipas/","daysFromUploadingToHiding":3,"daysFromHidingToDeleting":1}'
-$lifeUpdate = Invoke-B2 @('bucket', 'update', '--lifecycle-rule', '{JSON}', $Bucket, 'allPrivate') $lifecycleRule
+# The approved apps are the product: they are kept until an admin rejects
+# them. So the bucket gets NO lifecycle rule (the rule would delete the
+# games on its own).
+$lifeUpdate = Invoke-B2 @('bucket', 'update', '--lifecycle-rule', '[]', $Bucket, 'allPrivate')
 if ($lifeUpdate.Code -ne 0) {
     $lifeUpdate.Out | ForEach-Object { Write-Host "   $_" }
-    Fail 'could not set the lifecycle rule.'
+    Fail 'could not clear the lifecycle rules.'
 }
-Write-Ok 'uploads/ipas/ is hidden after 3 days and deleted after 4 (the Worker cron removes staged uploads after 24 h anyway)'
+Write-Ok 'no lifecycle rule: the approved apps are kept until an admin rejects them'
 
 # ------------------------------------------------------- secrets (optional)
 if ($ApplySecrets) {
@@ -465,7 +468,7 @@ if ($ApplySecrets) {
     } else {
         if (Set-GitHubSecret 'B2_ACCESS_KEY_ID' $s3KeyId) { Write-Ok 'GitHub secret B2_ACCESS_KEY_ID' }
         if (Set-GitHubSecret 'B2_SECRET_ACCESS_KEY' $s3KeySecret) { Write-Ok 'GitHub secret B2_SECRET_ACCESS_KEY' }
-        if (Set-GitHubSecret 'B2_BUCKET' $Bucket) { Write-Ok 'GitHub secret B2_BUCKET' }
+        if (Set-GitHubSecret 'B2_GAMES_BUCKET' $Bucket) { Write-Ok 'GitHub secret B2_GAMES_BUCKET' }
         if (Set-GitHubSecret 'B2_REGION' $Region) { Write-Ok 'GitHub secret B2_REGION' }
         if (Set-GitHubSecret 'B2_S3_ENDPOINT' $expectedS3ApiUrl) { Write-Ok 'GitHub secret B2_S3_ENDPOINT' }
     }
@@ -481,7 +484,7 @@ All done. The values the rest of the setup needs:
 
   B2_ACCESS_KEY_ID      $(if ($s3KeyId) { $s3KeyId } else { '<no S3 key yet>' })
   B2_SECRET_ACCESS_KEY  <the key - it is stored in $AccountFile>
-  B2_BUCKET             $Bucket
+  B2_GAMES_BUCKET       $Bucket
   B2_REGION             $Region
   B2_S3_ENDPOINT        $expectedS3ApiUrl
   S3 endpoint           https://s3.$Region.backblazeb2.com
@@ -506,7 +509,7 @@ Set the GitHub repository secrets (repo: $GitHubRepo):
 
   gh secret set B2_ACCESS_KEY_ID     --repo $GitHubRepo --body "<the key id>"
   gh secret set B2_SECRET_ACCESS_KEY --repo $GitHubRepo --body "<the key>"
-  gh secret set B2_BUCKET            --repo $GitHubRepo --body "$Bucket"
+  gh secret set B2_GAMES_BUCKET      --repo $GitHubRepo --body "$Bucket"
   gh secret set B2_REGION            --repo $GitHubRepo --body "$Region"
   gh secret set B2_S3_ENDPOINT       --repo $GitHubRepo --body "$expectedS3ApiUrl"
 

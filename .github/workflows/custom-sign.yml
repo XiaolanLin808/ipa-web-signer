@@ -9,27 +9,27 @@ on:
         required: true
         type: string
       ipa_url:
-        description: 'URL to download unsigned IPA (fallback when ipa_b2_key and ipa_r2_key are not usable)'
+        description: 'URL to download unsigned IPA (fallback when ipa_staging_key and ipa_r2_key are not usable)'
+        required: false
+        default: ''
+        type: string
+      ipa_staging_key:
+        description: 'Object key of the unsigned IPA in the private R2 staging bucket (the normal path: the download from R2 is free)'
         required: false
         default: ''
         type: string
       ipa_r2_key:
-        description: 'R2 object key of the unsigned IPA (legacy: the old uploads lived in R2)'
+        description: 'R2 object key of the unsigned IPA (legacy: the old uploads lived in the games bucket)'
         required: false
         default: ''
         type: string
-      ipa_b2_key:
-        description: 'Backblaze B2 object key of the unsigned IPA (downloaded straight from B2 with the repo S3 credentials)'
+      dylib_staging_key:
+        description: 'Object keys in the R2 staging bucket of the dylibs to inject (comma separated for several)'
         required: false
         default: ''
         type: string
       dylib_r2_key:
         description: 'R2 object key of a dylib to inject (legacy: comma separated for several)'
-        required: false
-        default: ''
-        type: string
-      dylib_b2_key:
-        description: 'Backblaze B2 object key of a dylib to inject (comma separated for several)'
         required: false
         default: ''
         type: string
@@ -50,8 +50,8 @@ on:
         required: false
         default: '24'
         type: string
-      upload_to_r2:
-        description: 'Upload signed IPA to R2'
+      upload_to_b2:
+        description: 'Upload the signed IPA to the B2 games collection'
         required: false
         type: boolean
         default: true
@@ -100,7 +100,7 @@ jobs:
       BUNDLE_ID: ${{ inputs.bundle_id }}
       VERSION: ${{ inputs.version }}
       BUILD_NUMBER: ${{ inputs.build_number }}
-      UPLOAD_TO_R2: ${{ inputs.upload_to_r2 }}
+      UPLOAD_TO_B2: ${{ inputs.upload_to_b2 }}
       CERT_CHECK_ONLY: ${{ inputs.cert_check_only }}
       REQUEST_ID: ${{ inputs.request_id }}
 
@@ -196,34 +196,30 @@ jobs:
         env:
           IPA_URL: ${{ inputs.ipa_url }}
           IPA_R2_KEY: ${{ inputs.ipa_r2_key }}
-          IPA_B2_KEY: ${{ inputs.ipa_b2_key }}
+          IPA_STAGING_KEY: ${{ inputs.ipa_staging_key }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          # The user uploads live in Backblaze B2, reached through its S3
-          # compatible API. The region must be the bucket's real B2 region
-          # ('auto' only works for R2) and is used for the SigV4 scope.
-          B2_ACCESS_KEY_ID: ${{ secrets.B2_ACCESS_KEY_ID }}
-          B2_SECRET_ACCESS_KEY: ${{ secrets.B2_SECRET_ACCESS_KEY }}
-          B2_BUCKET: ${{ secrets.B2_BUCKET }}
-          B2_REGION: ${{ secrets.B2_REGION }}
-          B2_S3_ENDPOINT: ${{ secrets.B2_S3_ENDPOINT }}
+          R2_STAGING_BUCKET: ${{ secrets.R2_STAGING_BUCKET }}
         run: |
           set -euo pipefail
-          if [ -n "${IPA_B2_KEY:-}" ] && [ -n "${B2_ACCESS_KEY_ID:-}" ] && [ -n "${B2_SECRET_ACCESS_KEY:-}" ] && [ -n "${B2_BUCKET:-}" ]; then
-            # Preferred path: pull straight from B2 with the repo's S3
-            # credentials. B2 speaks the S3 API, so the same 'aws s3 cp'
-            # works - only the endpoint and the region change.
-            export AWS_ACCESS_KEY_ID="${B2_ACCESS_KEY_ID}"
-            export AWS_SECRET_ACCESS_KEY="${B2_SECRET_ACCESS_KEY}"
-            export AWS_DEFAULT_REGION="${B2_REGION:-us-east-005}"
-            B2_ENDPOINT="${B2_S3_ENDPOINT:-https://s3.${AWS_DEFAULT_REGION}.backblazeb2.com}"
-            echo "Downloading s3://${B2_BUCKET}/${IPA_B2_KEY} from B2 (${B2_ENDPOINT})"
-            aws s3 cp "s3://${B2_BUCKET}/${IPA_B2_KEY}" unsigned.ipa \
-              --endpoint-url "${B2_ENDPOINT}" --no-progress
+          if [ -n "${IPA_STAGING_KEY:-}" ] && [ -n "${R2_ACCESS_KEY_ID:-}" ] && [ -n "${R2_SECRET_ACCESS_KEY:-}" ] && [ -n "${R2_STAGING_BUCKET:-}" ]; then
+            # The normal path: the upload waits in the private R2 staging
+            # bucket. The egress of R2 is free, so this download costs
+            # nothing - a download from B2 runs into the B2 bandwidth cap
+            # (1 GB per day, then Backblaze refuses it).
+            export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
+            export AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
+            export AWS_DEFAULT_REGION=auto
+            echo "Downloading s3://${R2_STAGING_BUCKET}/${IPA_STAGING_KEY} from the R2 staging bucket"
+            if ! aws s3 cp "s3://${R2_STAGING_BUCKET}/${IPA_STAGING_KEY}" unsigned.ipa \
+              --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" --no-progress; then
+              echo "::error::Could not download the unsigned IPA from the R2 staging bucket"
+              exit 1
+            fi
           elif [ -n "${IPA_R2_KEY:-}" ]; then
-            # Legacy path: the IPA was staged in R2.
+            # Legacy path: the IPA was staged in the games bucket.
             export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
             export AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
             export AWS_DEFAULT_REGION=auto
@@ -232,12 +228,12 @@ jobs:
               --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" --no-progress
           else
             if [ -z "${IPA_URL:-}" ]; then
-              echo "::error::One of ipa_b2_key, ipa_r2_key or ipa_url is required"
+              echo "::error::One of ipa_staging_key, ipa_r2_key or ipa_url is required"
               exit 1
             fi
-            # HTTP fallback: the Worker streams the object out of B2 (ipa_url
-            # points at /api/b2/object?key=...), or an external link is fetched
-            # directly.
+            # HTTP fallback: the Worker streams the object out of the staging
+            # bucket (ipa_url points at /api/staging/object?key=...), or an
+            # external link is fetched directly.
             echo "Downloading unsigned IPA over HTTP"
             # -f: fail on HTTP errors (a presigned-URL error returns an XML body, not a zip)
             curl -fL --retry 5 --retry-delay 5 --retry-all-errors -o unsigned.ipa "${IPA_URL}"
@@ -368,16 +364,23 @@ jobs:
           done < <(find "$APP_PATH" \( -name "*.framework" -o -name "*.dylib" \) -print)
           echo "All nested code uses the same certificate as the app bundle"
 
-      - name: Upload to R2
-        if: env.CERT_CHECK_ONLY != 'true' && env.UPLOAD_TO_R2 == 'true'
+      - name: Upload to B2
+        # The approved apps live in the Backblaze bucket: this is the games
+        # collection. The upload to B2 is free and the files are downloaded
+        # from B2 (through the Worker, because Backblaze only hands out a
+        # public bucket once the account has a payment history).
+        if: env.CERT_CHECK_ONLY != 'true' && env.UPLOAD_TO_B2 == 'true'
         env:
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          # The bucket's public r2.dev URL. Published links never expire and do
-          # not have to be proxied through the worker.
-          R2_PUBLIC_BASE_URL: https://pub-a389a0d7145848308400196fc87d192d.r2.dev
+          B2_ACCESS_KEY_ID: ${{ secrets.B2_ACCESS_KEY_ID }}
+          B2_SECRET_ACCESS_KEY: ${{ secrets.B2_SECRET_ACCESS_KEY }}
+          B2_BUCKET: ${{ secrets.B2_GAMES_BUCKET }}
+          B2_REGION: ${{ secrets.B2_REGION }}
+          B2_S3_ENDPOINT: ${{ secrets.B2_S3_ENDPOINT }}
+          # The public address of the games. B2_GAMES_PUBLIC_BASE_URL points
+          # straight at Backblaze when the bucket is public, otherwise the
+          # Worker streams the files out of the private bucket.
+          B2_GAMES_PUBLIC_BASE_URL: ${{ vars.B2_GAMES_PUBLIC_BASE_URL }}
+          GAMES_PUBLIC_BASE_URL: ${{ vars.GAMES_PUBLIC_BASE_URL }}
           # Unique per dispatch so two users signing the same version at the same
           # time never overwrite each other's IPA, manifest or install page.
           REQUEST_ID: ${{ inputs.request_id }}
@@ -387,81 +390,44 @@ jobs:
           # admin can review the request.
           REQUEST_GAMES: ${{ inputs.request_games }}
           REQUESTER: ${{ inputs.requester }}
-          # The unsigned IPA that was uploaded for this run. The publish step
-          # deletes it again so the bucket does not keep a copy of every IPA.
-          IPA_R2_KEY: ${{ inputs.ipa_r2_key }}
-          # The dylibs that were uploaded for this run. They are injected into
-          # the signed app, so the publish step removes them again.
-          DYLIB_R2_KEYS: ${{ inputs.dylib_r2_key }}
         run: |
           set -euo pipefail
-          bash scripts/upload-to-r2.sh "$OUTPUT_PATH"
+          bash scripts/upload-to-b2.sh "$OUTPUT_PATH"
           echo "Install link: $(cat artifacts/install-link.txt)"
           echo "install_link=$(cat artifacts/install-link.txt)" >> $GITHUB_OUTPUT
-        id: r2_upload
+        id: b2_upload
 
-      - name: Remove the staged uploads from B2
-        # The uploaded IPA and the uploaded dylibs are temporary copies: once
-        # the signed build is out of them, the originals are deleted from B2
-        # so the 10 GB free tier is not filled with IPAs that were already
-        # signed. The delete happens after the publish step, so the source IPA
-        # is still there while the build is being signed and published.
-        #
-        # The objects are removed straight from B2 with the repo's S3
-        # credentials. If that does not work (e.g. the key is not set yet),
-        # the Worker is asked to do it; if that fails as well, the hourly
-        # cleanup job removes the upload after 24 hours instead.
-        if: env.CERT_CHECK_ONLY != 'true' && (inputs.ipa_b2_key != '' || inputs.dylib_b2_key != '')
+      - name: Remove the staged IPA from the R2 staging bucket
+        # The staged copy of the IPA is big and the runner has signed it, so
+        # it is removed. The dylibs stay in the staging bucket for a while
+        # (the hourly cleanup job removes them after a day): reading them
+        # from R2 is free, while a B2 download uses the B2 bandwidth.
+        if: env.CERT_CHECK_ONLY != 'true' && inputs.ipa_staging_key != ''
         env:
-          IPA_B2_KEY: ${{ inputs.ipa_b2_key }}
-          DYLIB_B2_KEYS: ${{ inputs.dylib_b2_key }}
-          B2_ACCESS_KEY_ID: ${{ secrets.B2_ACCESS_KEY_ID }}
-          B2_SECRET_ACCESS_KEY: ${{ secrets.B2_SECRET_ACCESS_KEY }}
-          B2_BUCKET: ${{ secrets.B2_BUCKET }}
-          B2_REGION: ${{ secrets.B2_REGION }}
-          B2_S3_ENDPOINT: ${{ secrets.B2_S3_ENDPOINT }}
-          WORKER_API: https://korridor-ipa-signer-api.xiaolanlin808.workers.dev/api
+          IPA_STAGING_KEY: ${{ inputs.ipa_staging_key }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_STAGING_BUCKET: ${{ secrets.R2_STAGING_BUCKET }}
         run: |
           set -uo pipefail
-          removed=0
-
-          # 1. Delete them straight from B2 (the same credentials that were
-          #    used to download them).
-          if [ -n "${B2_ACCESS_KEY_ID:-}" ] && [ -n "${B2_SECRET_ACCESS_KEY:-}" ] && [ -n "${B2_BUCKET:-}" ]; then
-            export AWS_ACCESS_KEY_ID="${B2_ACCESS_KEY_ID}"
-            export AWS_SECRET_ACCESS_KEY="${B2_SECRET_ACCESS_KEY}"
-            export AWS_DEFAULT_REGION="${B2_REGION:-us-east-005}"
-            B2_ENDPOINT="${B2_S3_ENDPOINT:-https://s3.${AWS_DEFAULT_REGION}.backblazeb2.com}"
-            for key in ${IPA_B2_KEY:-} $(printf '%s' "${DYLIB_B2_KEYS:-}" | tr ',' ' '); do
-              key="$(printf '%s' "$key" | tr -d '[:space:]')"
-              [ -z "$key" ] && continue
-              # 'aws s3 rm' does not know --no-progress, so it is left out here.
-              if aws s3 rm "s3://${B2_BUCKET}/${key}" --endpoint-url "${B2_ENDPOINT}"; then
-                echo "Removed the staged upload ${key} from B2"
-                removed=1
-              else
-                echo "::warning::aws s3 rm could not remove ${key} from B2"
-              fi
-            done
+          if [ -z "${R2_ACCESS_KEY_ID:-}" ] || [ -z "${R2_STAGING_BUCKET:-}" ]; then
+            echo "::warning::No R2 credentials in the repository secrets - the hourly cleanup job removes the staged upload after two hours"
+            exit 0
+          fi
+          export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
+          export AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
+          export AWS_DEFAULT_REGION=auto
+          # 'aws s3 rm' does not know --no-progress, so it is left out here.
+          if aws s3 rm "s3://${R2_STAGING_BUCKET}/${IPA_STAGING_KEY}" \
+            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"; then
+            echo "Removed the staged upload ${IPA_STAGING_KEY} from the staging bucket"
           else
-            echo "::warning::No B2 credentials in the repository secrets - asking the Worker to delete the uploads"
-          fi
-
-          # 2. Fall back to the Worker, which has the B2 credentials too.
-          if [ "$removed" -eq 0 ] && [ -n "${IPA_B2_KEY:-}" ]; then
-            KEY_ENCODED=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$IPA_B2_KEY")
-            if curl -fsS -X DELETE "${WORKER_API}/b2/delete?key=${KEY_ENCODED}" > /dev/null; then
-              echo "Removed the staged upload ${IPA_B2_KEY} from B2 (via the Worker)"
-              removed=1
-            fi
-          fi
-
-          if [ "$removed" -eq 0 ]; then
-            echo "::warning::Could not remove the staged uploads - the hourly cleanup job will remove them after 24 hours"
+            echo "::warning::Could not remove ${IPA_STAGING_KEY} - the hourly cleanup job removes it after two hours"
           fi
 
       - name: Upload signed IPA as artifact (fallback)
-        if: env.CERT_CHECK_ONLY != 'true' && env.UPLOAD_TO_R2 != 'true'
+        if: env.CERT_CHECK_ONLY != 'true' && env.UPLOAD_TO_B2 != 'true'
         uses: actions/upload-artifact@v6
         with:
           name: signed-ipa
@@ -482,6 +448,6 @@ jobs:
           fi
           echo "**Requested for the Games tab:** ${{ inputs.request_games }}" >> $GITHUB_STEP_SUMMARY
           echo "**Output:** ${{ env.OUTPUT_PATH }}" >> $GITHUB_STEP_SUMMARY
-          if [ "${{ env.UPLOAD_TO_R2 }}" = "true" ]; then
-            echo "**Install Link:** ${{ steps.r2_upload.outputs.install_link }}" >> $GITHUB_STEP_SUMMARY
+          if [ "${{ env.UPLOAD_TO_B2 }}" = "true" ]; then
+            echo "**Install Link:** ${{ steps.b2_upload.outputs.install_link }}" >> $GITHUB_STEP_SUMMARY
           fi

@@ -6,20 +6,37 @@ compatibility_flags = ["nodejs_compat"]
 # Environment variables (set via wrangler secret put or dashboard)
 vars = {
   GITHUB_REPO = "XiaolanLin808/ipa-web-signer",
-  # --- R2: the published games (signed IPA + manifest + install page) -------
+  # --- R2: the IPA signer --------------------------------------------------
+  # The user uploads wait in this private bucket until the signing runner
+  # picks them up. The download from R2 is free, a download from B2 runs into
+  # the B2 bandwidth cap.
+  R2_STAGING_BUCKET_NAME = "korridor-staging",
+  # The bucket with the hub page (the web UI). Its public r2.dev URL is the
+  # address of the signer page.
   R2_BUCKET_NAME = "korridor-private",
-  # The bucket's public r2.dev URL. Used to build the install / download links
-  # that are handed out for published builds.
   R2_PUBLIC_BASE_URL = "https://pub-a389a0d7145848308400196fc87d192d.r2.dev",
-  # --- B2: the user uploads (unsigned IPAs + dylibs) ------------------------
-  B2_BUCKET_NAME = "korridor-uploads",
+  # --- B2: the games collection ---------------------------------------------
+  # The approved apps, the build registry and the publish state.
+  B2_GAMES_BUCKET_NAME = "korridor-games",
   # The B2 region and its S3 compatible endpoint. Both come from the
   # Backblaze bucket details page (or from `b2 account get`).
   B2_REGION = "us-east-005",
-  B2_S3_ENDPOINT = "https://s3.us-east-005.backblazeb2.com"
+  B2_S3_ENDPOINT = "https://s3.us-east-005.backblazeb2.com",
+  # The public address of the games. Backblaze only hands out a public bucket
+  # once the account has a payment history, so the Worker streams the files
+  # out of B2. Set B2_GAMES_PUBLIC_BASE_URL to
+  # https://f005.backblazeb2.com/file/korridor-games to link straight to
+  # Backblaze instead.
+  GAMES_PUBLIC_BASE_URL = "https://korridor-ipa-signer-api.xiaolanlin808.workers.dev/games",
+  B2_GAMES_PUBLIC_BASE_URL = ""
 }
 
-# R2 Bucket binding
+# R2 Bucket binding: the IPA signer (the user uploads)
+[[r2_buckets]]
+binding = "R2_STAGING_BUCKET"
+bucket_name = "korridor-staging"
+
+# R2 Bucket binding: the hub page
 [[r2_buckets]]
 binding = "R2_BUCKET"
 bucket_name = "korridor-private"
