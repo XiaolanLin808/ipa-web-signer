@@ -272,7 +272,10 @@ def main():
 """, "setLang of the hub")
 
     hub = replace_once(hub, """    if (name === 'games') refreshGames();
-    if (name === 'admin') refreshBuilds();
+    if (name === 'admin') {
+      refreshBuilds();
+      refreshAdminCert();
+    }
     if (name === 'signer') {
       // The frame is lazy-loaded; make sure it starts loading when the tab
       // is actually shown.
@@ -280,7 +283,10 @@ def main():
       if (!frame.getAttribute('src')) frame.src = SIGNER_URL + '?lang=' + encodeURIComponent(lang);
     }
 """, """    if (name === 'games') refreshGames();
-    if (name === 'admin') refreshBuilds();
+    if (name === 'admin') {
+      refreshBuilds();
+      refreshAdminCert();
+    }
     if (name === 'signer') {
       // The signer is set up at the end of the script, so it is started on
       // the next tick: the tab can be opened before that.

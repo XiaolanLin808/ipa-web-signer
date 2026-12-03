@@ -145,6 +145,13 @@ details[open]>summary{margin-bottom:12px}
 <section>
   <h2 data-i18n="signer.config">Signing Config</h2>
   <div class="card">
+    <div class="file-row" id="certRow">
+      <div class="file-info">
+        <span class="file-name" id="certName" data-i18n="signer.certLoading">Loading the signing certificate…</span>
+        <span class="file-meta" id="certMeta" data-i18n="signer.certHint">The certificate decides the bundle id of the signed app.</span>
+      </div>
+      <span class="badge unknown" id="certBadge" data-no-i18n>…</span>
+    </div>
     <div class="grid">
       <div>
         <label data-i18n="signer.bundleId">Bundle ID</label>
@@ -233,10 +240,23 @@ details[open]>summary{margin-bottom:12px}
   </div>
 </section>
 
-<section id="jobsSection">
-  <h2 data-i18n="signer.jobs">Signing Jobs</h2>
+<section id="signStatusSection">
+  <h2 data-i18n="signer.status">Signing status</h2>
   <div class="card">
-    <div id="jobsList" class="code-block" data-i18n="signer.loading">Loading...</div>
+    <div class="file-row">
+      <div class="file-info">
+        <span class="file-name" id="signStatusTitle" data-i18n="signer.noSignJob">Nothing is being signed</span>
+        <span class="file-meta" id="signStatusDetail" data-i18n="signer.noSignJobHint">Start a signing and the result shows up here.</span>
+      </div>
+      <span class="badge unknown" id="signStatusBadge">—</span>
+    </div>
+    <div class="progress-track hidden" id="signStatusBarBox" style="margin-top:12px">
+      <div class="progress-bar" id="signStatusBar" style="width:0%"></div>
+    </div>
+    <div class="link-box hidden" id="signStatusActions" style="margin-top:14px">
+      <a class="btn btn-primary" id="signStatusGamesBtn" href="#games" data-i18n="signer.openGames">Open the Games tab</a>
+      <p class="hint" id="signStatusInstallHint" data-i18n="signer.installHint">The install button is on the Games tab.</p>
+    </div>
   </div>
 </section>
 
@@ -310,10 +330,27 @@ var SIGNER_I18N = {
     'signer.scriptHint': 'Select an IPA to generate the signing script',
     'signer.copyScript': 'Copy Script',
     'signer.signIpa': 'Sign IPA',
-    'signer.jobs': 'Signing Jobs',
+    'signer.status': 'Signing status',
+    'signer.noSignJob': 'Nothing is being signed',
+    'signer.noSignJobHint': 'Start a signing and the result shows up here.',
+    'signer.statusQueued': 'Waiting for a free runner',
+    'signer.statusQueuedHint': 'The job is in the queue. This page keeps an eye on it.',
+    'signer.statusRunning': 'Signing…',
+    'signer.statusRunningHint': 'The runner is signing the app. This can take a few minutes.',
+    'signer.statusDone': 'Signing complete',
+    'signer.statusDoneHint': 'The signed app is ready. The install button is on the Games tab.',
+    'signer.statusFailed': 'Signing failed',
+    'signer.statusFailedHint': 'The runner could not sign this app. An admin can look at the run.',
+    'signer.openGames': 'Open the Games tab',
+    'signer.installHint': 'The install button is on the Games tab: an admin publishes the build there.',
+    'signer.certLoading': 'Loading the signing certificate…',
+    'signer.certHint': 'The certificate decides the bundle id of the signed app.',
+    'signer.certUnknown': 'No signing certificate',
+    'signer.certBundle': 'signed as {id}',
+    'signer.certDays': '{days} days left',
+    'signer.certActive': 'Active',
+    'signer.certRevoked': 'Revoked',
     'signer.loading': 'Loading...',
-    'signer.noJobs': 'No jobs found. Start a signing job to see it here.',
-    'signer.viewLogs': 'View Logs',
     'signer.storage': 'Storage',
     'signer.storageR2': 'R2 - IPA signer',
     'signer.storageB2': 'B2 - games collection',
@@ -392,10 +429,27 @@ var SIGNER_I18N = {
     'signer.scriptHint': '选择 IPA 以生成签名脚本',
     'signer.copyScript': '复制脚本',
     'signer.signIpa': '签名 IPA',
-    'signer.jobs': '签名任务',
+    'signer.status': '签名状态',
+    'signer.noSignJob': '当前没有签名任务',
+    'signer.noSignJobHint': '发起签名后，结果会显示在这里。',
+    'signer.statusQueued': '正在等待空闲的运行器',
+    'signer.statusQueuedHint': '任务已进入队列，本页面会持续关注。',
+    'signer.statusRunning': '正在签名…',
+    'signer.statusRunningHint': '运行器正在签名应用，可能需要几分钟。',
+    'signer.statusDone': '签名完成',
+    'signer.statusDoneHint': '已签名的应用可以使用，安装按钮在游戏标签页。',
+    'signer.statusFailed': '签名失败',
+    'signer.statusFailedHint': '运行器未能完成签名，管理员可以查看这次任务。',
+    'signer.openGames': '打开游戏标签页',
+    'signer.installHint': '安装按钮在游戏标签页：管理员会在那里发布版本。',
+    'signer.certLoading': '正在读取签名证书…',
+    'signer.certHint': '证书决定签名后应用的 Bundle ID。',
+    'signer.certUnknown': '没有可用的签名证书',
+    'signer.certBundle': '签名 ID 为 {id}',
+    'signer.certDays': '还剩 {days} 天',
+    'signer.certActive': '有效',
+    'signer.certRevoked': '已吊销',
     'signer.loading': '加载中…',
-    'signer.noJobs': '暂无任务。发起一个签名任务后将在此显示。',
-    'signer.viewLogs': '查看日志',
     'signer.storage': '存储',
     'signer.storageR2': 'R2 - IPA 签名',
     'signer.storageB2': 'B2 - 游戏合集',
@@ -470,9 +524,18 @@ if (typeof I18N === 'undefined') {
     return /^zh/i.test(browser) ? 'zh' : 'en';
   }
 
-  window.t = function (key) {
+  /**
+   * A translation. The second argument fills the placeholders:
+   * t('signer.certBundle', { id: 'com.apps.epid' })
+   */
+  window.t = function (key, params) {
     var table = I18N[lang] || I18N.en;
-    return table[key] !== undefined ? table[key] : key;
+    var text = table[key] !== undefined ? table[key] : key;
+    if (!params) return text;
+    Object.keys(params).forEach(function (name) {
+      text = text.replace(new RegExp('\\{' + name + '\\}', 'g'), params[name]);
+    });
+    return text;
   };
   window.statusLabel = function (status) {
     return window.t('status.' + status);
@@ -562,8 +625,10 @@ const CONFIG={
 // The signer runs inside the hub, which has the title and the language
 // picker of its own.
 if(window.parent!==window)document.documentElement.classList.add('embedded');
-// The signing certificate lives in the repository (certs/). It is fixed, so
-// nobody can change it from the page.
+// The certificate that signs the build. The page does not choose it: the
+// Worker picks the certificate whose bundle id is not used by another game
+// yet, so two games can live side by side on one iPhone. CERT_ID is only the
+// fallback for the certificate in the repository.
 const CERT_ID="24";
 const state={
   ipaStagingKey:null,
@@ -572,7 +637,9 @@ const state={
   uploadStatus:"idle",
   dylibs:[],
   dylibStagingKey:null,
-  jobs:[],
+  certificate:null,
+  signRequestId:null,
+  signStatus:null,
   storage:null
 };
 // How many part URLs the Worker hands out per request.
@@ -927,40 +994,130 @@ window.addEventListener('pagehide',function(){
   }
 });
 
-/* -------------------------------------------------------------------- jobs */
-async function loadJobs(){
+/* ----------------------------------------------------------------- status */
+/**
+ * The signing certificate.
+ *
+ * The Worker knows which certificate is used for the next build. It is the
+ * one whose bundle id is not used by another game yet, because two apps with
+ * the same bundle id replace each other on the phone.
+ */
+async function loadCertificate(){
   try{
-    const data=await getWorkflowRuns(20);
-    state.jobs=(data.workflow_runs||[]).map(run=>({
-      id:String(run.id),
-      status:run.status==='completed'?(run.conclusion==='success'?'completed':'failed'):run.status,
-      conclusion:run.conclusion,
-      created_at:run.created_at,
-      updated_at:run.updated_at,
-      html_url:run.html_url,
-      head_branch:run.head_branch,
-      inputs:run.inputs||{},
-      name:run.name||''
-    }));
-    renderJobs();
-  }catch(e){console.error('Failed to load jobs:',e);}
+    const data=await apiRequest('/certs');
+    state.certificate=data.certificate||null;
+    renderCertificate();
+  }catch(e){console.error('Failed to load the certificate:',e);}
 }
-function renderJobs(){
-  const list=document.getElementById('jobsList');
-  if(state.jobs.length===0){
-    list.textContent=t('signer.noJobs');
+function renderCertificate(){
+  const nameEl=document.getElementById('certName');
+  const metaEl=document.getElementById('certMeta');
+  const badge=document.getElementById('certBadge');
+  if(!nameEl||!badge)return;
+  const cert=state.certificate;
+  if(!cert){
+    nameEl.textContent=t('signer.certUnknown');
+    metaEl.textContent=t('signer.certHint');
+    badge.textContent='?';
+    badge.className='badge unknown';
     return;
   }
-  list.innerHTML=state.jobs.map(j=>{
-    const badge=j.status==='completed'
-      ?'<span class="badge signed">✓ '+t('signer.completed')+'</span>'
-      :j.status==='failed'
-        ?'<span class="badge revoked">✗ '+t('signer.failedBadge')+'</span>'
-        :'<span class="badge unknown">⏳ '+t('status.'+j.status)+'</span>';
-    const requested=j.inputs.request_games==='true'||j.inputs.request_games===true;
-    const extra=requested?' • '+t('signer.gamesRequest'):'';
-    return `<div class="file-row"><div class="file-info"><span class="file-name">${j.name||j.id}${j.inputs.bundle_id?' • '+j.inputs.bundle_id:''}</span><span class="file-meta">${new Date(j.created_at).toLocaleString()} • ${badge}${extra}</span></div><a class="btn btn-secondary" href="${j.html_url}" target="_blank" rel="noopener" style="padding:6px 12px;font-size:.8rem">${t('signer.viewLogs')}</a></div>`;
-  }).join('');
+  nameEl.textContent=cert.name||t('signer.certUnknown');
+  const parts=[];
+  if(cert.bundleId)parts.push(t('signer.certBundle',{id:cert.bundleId}));
+  if(cert.daysLeft!==null&&cert.daysLeft!==undefined)parts.push(t('signer.certDays',{days:cert.daysLeft}));
+  metaEl.textContent=parts.join(' • ')||t('signer.certHint');
+  if(cert.revoked){
+    badge.textContent=t('signer.certRevoked');
+    badge.className='badge revoked';
+  }else{
+    badge.textContent=t('signer.certActive');
+    badge.className='badge signed';
+  }
+}
+
+/**
+ * The status of the signing that this page started.
+ *
+ * The page does not show a list of runs any more: it shows the one job that
+ * belongs to the user, so it is clear when the signing is done and where the
+ * install button is.
+ */
+async function pollSignStatus(){
+  if(!state.signRequestId)return;
+  try{
+    const data=await getWorkflowRuns(20);
+    const runs=data.workflow_runs||[];
+    const run=runs.find(function(r){return String(r.name||'').indexOf(state.signRequestId)>=0;});
+    if(!run){
+      // The run may not be visible yet.
+      state.signStatus={phase:'queued'};
+      renderSignStatus();
+      return;
+    }
+    const phase=run.status==='completed'
+      ?(run.conclusion==='success'?'done':'failed')
+      :run.status;
+    state.signStatus={
+      phase:phase,
+      conclusion:run.conclusion,
+      url:run.html_url,
+      created_at:run.created_at
+    };
+    renderSignStatus();
+  }catch(e){console.error('Failed to read the signing status:',e);}
+}
+function renderSignStatus(){
+  const titleEl=document.getElementById('signStatusTitle');
+  const detailEl=document.getElementById('signStatusDetail');
+  const badge=document.getElementById('signStatusBadge');
+  const barBox=document.getElementById('signStatusBarBox');
+  const bar=document.getElementById('signStatusBar');
+  const actions=document.getElementById('signStatusActions');
+  if(!titleEl||!badge)return;
+  const status=state.signStatus;
+  if(!status){
+    titleEl.textContent=t('signer.noSignJob');
+    detailEl.textContent=t('signer.noSignJobHint');
+    badge.textContent='—';
+    badge.className='badge unknown';
+    if(barBox)barBox.classList.add('hidden');
+    if(actions)actions.classList.add('hidden');
+    return;
+  }
+  if(status.phase==='queued'){
+    titleEl.textContent=t('signer.statusQueued');
+    detailEl.textContent=t('signer.statusQueuedHint');
+    badge.textContent=t('status.queued');
+    badge.className='badge unknown';
+    if(bar){bar.style.width='20%';}
+    if(barBox)barBox.classList.remove('hidden');
+    if(actions)actions.classList.add('hidden');
+  }else if(status.phase==='in_progress'){
+    titleEl.textContent=t('signer.statusRunning');
+    detailEl.textContent=t('signer.statusRunningHint');
+    badge.textContent=t('status.in_progress');
+    badge.className='badge unknown';
+    if(bar){bar.style.width='60%';}
+    if(barBox)barBox.classList.remove('hidden');
+    if(actions)actions.classList.add('hidden');
+  }else if(status.phase==='done'){
+    titleEl.textContent=t('signer.statusDone');
+    detailEl.textContent=t('signer.statusDoneHint');
+    badge.textContent=t('signer.completed');
+    badge.className='badge signed';
+    if(bar){bar.style.width='100%';}
+    if(barBox)barBox.classList.remove('hidden');
+    if(actions)actions.classList.remove('hidden');
+  }else{
+    titleEl.textContent=t('signer.statusFailed');
+    detailEl.textContent=t('signer.statusFailedHint');
+    badge.textContent=t('signer.failedBadge');
+    badge.className='badge revoked';
+    if(bar){bar.style.width='100%';}
+    if(barBox)barBox.classList.remove('hidden');
+    if(actions)actions.classList.add('hidden');
+  }
 }
 
 /* ------------------------------------------------------------------ dylibs */
@@ -1201,6 +1358,16 @@ document.getElementById('signBtn').addEventListener('click',async function(){
     // The dylibs that were uploaded for this build. They are injected into
     // the app by the runner.
     const dylibStagingKeys=dylibs.map(d=>d.key).join(',');
+    // The certificate is not chosen on the page: the Worker picks the one
+    // whose bundle id is not used by another game yet, so the new game does
+    // not replace the one that is already installed.
+    const certificate=state.certificate||{};
+    const certId=certificate.source==='download'&&certificate.id?certificate.id:CERT_ID;
+    // The certificate of the repository is also kept in certs/: when the
+    // service cannot be reached the runner may use that copy. For every
+    // other certificate the run stops, because another certificate would
+    // give the app another bundle id.
+    const certFallback=certificate.repoFallback?'repo':'';
     await triggerWorkflow({
       request_id:requestId,
       signing_script_b64:scriptB64,
@@ -1215,16 +1382,19 @@ document.getElementById('signBtn').addEventListener('click',async function(){
       version,
       build_number:build,
       upload_to_b2:true,
-      // The certificate is fixed: it lives in the repository and is not
-      // something a user can change.
-      cert_id:CERT_ID,
+      // The certificate id of the signing service. The runner downloads the
+      // p12 and the profile from there.
+      cert_id:certId,
+      cert_fallback:certFallback,
       cert_check_only:false,
       request_games:requestGames?'true':'false',
       requester:requester
     });
+    state.signRequestId=requestId;
+    state.signStatus={phase:'queued'};
+    renderSignStatus();
     showToast(t('signer.jobStarted')+requestId,'success');
-    await loadJobs();
-    document.getElementById('jobsSection').scrollIntoView({behavior:'smooth',block:'start'});
+    document.getElementById('signStatusSection').scrollIntoView({behavior:'smooth',block:'start'});
   }catch(e){
     showToast(e.message,'error');
   }finally{
@@ -1457,13 +1627,18 @@ async function initSigner(){
   signerReady=true;
   renderUploadState();
   try{
-    await Promise.all([loadJobs(),loadDylibs(),loadStorage()]);
+    await Promise.all([loadCertificate(),loadDylibs(),loadStorage()]);
   }catch(e){
     console.error(e);
     showToast(t('signer.loadFailed'),'error');
   }
   validateSignForm();
-  setInterval(function(){loadJobs().catch(function(){});},15000);
+  // The certificate of the service changes from time to time, so it is read
+  // again every ten minutes.
+  setInterval(function(){loadCertificate().catch(function(){});},10*60*1000);
+  // The status of the signing that this page started.
+  setInterval(function(){pollSignStatus().catch(function(){});},10000);
+  pollSignStatus().catch(function(){});
   // How full the two buckets are does not change every second, so it is read
   // every five minutes.
   setInterval(function(){loadStorage();},5*60*1000);
@@ -1474,7 +1649,8 @@ async function initSigner(){
  */
 function applySignerLang(){
   renderUploadState();
-  renderJobs();
+  renderCertificate();
+  renderSignStatus();
   updateDylibSelect();
   if(state.storage)renderStorage(state.storage);
   const label=document.getElementById('uploadProgressLabel');

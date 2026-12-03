@@ -218,7 +218,7 @@ esac
 python3 - "$BUILD_ID" "$BUNDLE_ID" "$SIGNED_VERSION" "$SIGNED_BUILD" "$DISPLAY_NAME" \
   "$DYLIB_LIST" "$REQUEST_GAMES_JSON" "${REQUESTER:-}" "${REQUEST_ID:-}" \
   "${GITHUB_RUN_ID:-}" "$OBJECT_PREFIX" "$IPA_OBJECT" "$MANIFEST_OBJECT" \
-  "$PAGE_OBJECT" "$INPUT_IPA" <<'PY'
+  "$PAGE_OBJECT" "$INPUT_IPA" "${CERT_ID:-}" <<'PY'
 import json
 import os
 import sys
@@ -227,7 +227,7 @@ from pathlib import Path
 
 (build_id, bundle_id, version, build_number, display_name, dylib_csv,
  request_games, requester, request_id, run_id, prefix, ipa_key, manifest_key,
- page_key, ipa_path) = sys.argv[1:16]
+ page_key, ipa_path, cert_id) = sys.argv[1:17]
 
 dylibs = [d for d in dylib_csv.split(",") if d]
 
@@ -249,6 +249,7 @@ record = {
     "ipaKey": ipa_key,
     "manifestKey": manifest_key,
     "pageKey": page_key,
+    "certId": cert_id,
 }
 
 Path("artifacts/build.json").write_text(json.dumps(record, indent=2), encoding="utf-8")

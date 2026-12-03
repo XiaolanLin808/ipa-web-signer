@@ -94,6 +94,33 @@
     box-shadow: 0 4px 14px rgba(76, 141, 255, .3);
   }
   nav[role="tablist"] button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* the status of the signing certificate */
+  .cert-pill {
+    order: 3;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 12px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--panel);
+    color: var(--muted);
+    font-size: .78rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .cert-pill[hidden] { display: none; }
+  .cert-dot {
+    width: 9px; height: 9px;
+    border-radius: 50%;
+    background: var(--muted);
+    flex: 0 0 auto;
+  }
+  .cert-pill.ok .cert-dot { background: var(--ok); box-shadow: 0 0 8px rgba(61, 214, 140, .7); }
+  .cert-pill.bad .cert-dot { background: var(--bad); box-shadow: 0 0 8px rgba(255, 107, 107, .7); }
+  .cert-pill.ok { color: var(--fg); }
+  .cert-pill.bad { color: var(--bad); }
   .tab-ico { font-size: 1.05em; line-height: 1; }
   /* the short name of the signer tab is only used on a narrow phone */
   .tab-short { display: none; }
@@ -422,6 +449,12 @@
       </div>
     </div>
 
+    <!-- the status of the signing certificate -->
+    <div class="cert-pill" id="certPill" hidden>
+      <span class="cert-dot" aria-hidden="true"></span>
+      <span id="certPillText" data-i18n="hub.certLoading">Checking the certificate…</span>
+    </div>
+
     <nav role="tablist" aria-label="Hub sections" data-i18n-aria="a11y.sections">
       <button role="tab" id="tab-games" aria-controls="panel-games" aria-selected="true" data-tab="games">
         <span class="tab-ico" aria-hidden="true">&#127918;</span> <span data-i18n="tab.games">Games</span>
@@ -479,6 +512,16 @@
       </div>
 
       <div id="adminPanel" class="hidden">
+        <div class="card admin-cert">
+          <div class="admin-toolbar">
+            <div>
+              <strong id="adminCertName" data-i18n="admin.certTitle">Signing certificate</strong>
+              <p class="note" id="adminCertMeta" data-i18n="admin.certLoading">Loading…</p>
+            </div>
+            <button class="btn btn-primary" id="adminRotateCert" data-i18n="admin.rotateCert">Use another certificate</button>
+          </div>
+          <p class="note admin-error" id="adminCertWarn" hidden></p>
+        </div>
         <div class="admin-toolbar">
           <div class="segmented" role="group" aria-label="Filter" data-i18n-aria="admin.filterLabel">
             <button type="button" data-filter="requests" aria-pressed="true" data-i18n="admin.filterRequests">Pending requests</button>
@@ -515,6 +558,11 @@
     en: {
       'hub.title': 'Korridor Hub',
       'hub.subtitle': 'Games & IPA signing',
+      'hub.certLoading': 'Checking the certificate…',
+      'hub.certActive': 'Certificate active',
+      'hub.certRevoked': 'Certificate revoked',
+      'hub.certUnknown': 'Certificate status unknown',
+      'hub.certDays': '{days} days left',
       'a11y.language': 'Language',
       'a11y.sections': 'Hub sections',
       'lang.english': 'English',
@@ -529,6 +577,7 @@
       'games.none': 'No signed build is published yet.',
       'games.unreachable': 'Could not reach the build list. Please try again in a moment.',
       'game.signed': 'signed',
+      'game.appId': 'app id {id}',
       'game.install': 'Install on iPhone',
       'game.download': 'Download IPA',
       'game.installPage': 'Install page',
@@ -562,11 +611,27 @@
       'admin.approved': 'Build approved.',
       'admin.rejected': 'Build rejected and deleted.',
       'admin.unpublished': 'Build removed from the Games tab.',
-      'admin.failed': 'The action failed.'
+      'admin.failed': 'The action failed.',
+      'admin.certTitle': 'Signing certificate',
+      'admin.certLoading': 'Loading…',
+      'admin.certUnknown': 'No signing certificate',
+      'admin.certBundle': 'signed as {id}',
+      'admin.certExpires': 'profile valid until {date}',
+      'admin.certCount': '{valid} valid, {usable} with a private key',
+      'admin.certRevokedWarning': 'Apple revoked this certificate: new installs fail until another certificate is used.',
+      'admin.certFailed': 'The certificate could not be read',
+      'admin.certRotated': 'Now signing with {name}',
+      'admin.certRotateFailed': 'The certificate could not be changed',
+      'admin.rotateCert': 'Use another certificate'
     },
     zh: {
       'hub.title': 'Korridor 中转站',
       'hub.subtitle': '游戏与 IPA 签名',
+      'hub.certLoading': '正在检查证书…',
+      'hub.certActive': '证书有效',
+      'hub.certRevoked': '证书已吊销',
+      'hub.certUnknown': '证书状态未知',
+      'hub.certDays': '还剩 {days} 天',
       'a11y.language': '语言',
       'a11y.sections': '中转站栏目',
       'lang.english': '英语',
@@ -581,6 +646,7 @@
       'games.none': '尚未发布任何已签名版本。',
       'games.unreachable': '无法获取版本列表，请稍后重试。',
       'game.signed': '已签名',
+      'game.appId': '应用 ID {id}',
       'game.install': '在 iPhone 上安装',
       'game.download': '下载 IPA',
       'game.installPage': '安装页面',
@@ -614,7 +680,18 @@
       'admin.approved': '版本已通过。',
       'admin.rejected': '版本已拒绝并删除。',
       'admin.unpublished': '版本已从游戏页移除。',
-      'admin.failed': '操作失败。'
+      'admin.failed': '操作失败。',
+      'admin.certTitle': '签名证书',
+      'admin.certLoading': '加载中…',
+      'admin.certUnknown': '没有签名证书',
+      'admin.certBundle': '签名 ID 为 {id}',
+      'admin.certExpires': '描述文件有效期至 {date}',
+      'admin.certCount': '{valid} 个有效，{usable} 个有私钥',
+      'admin.certRevokedWarning': 'Apple 已吊销此证书：换用其他证书前新安装会失败。',
+      'admin.certFailed': '无法读取证书',
+      'admin.certRotated': '现在使用 {name} 签名',
+      'admin.certRotateFailed': '无法更换证书',
+      'admin.rotateCert': '更换证书'
     }
   };
 
@@ -635,8 +712,17 @@
 
   var lang = detectLang();
 
-  function t(key) {
-    return (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key;
+  /**
+   * A translation. The second argument fills the placeholders:
+   * t('signer.certBundle', { id: 'com.apps.epid' })
+   */
+  function t(key, params) {
+    var text = (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key;
+    if (!params) return text;
+    Object.keys(params).forEach(function (name) {
+      text = text.replace(new RegExp('\\{' + name + '\\}', 'g'), params[name]);
+    });
+    return text;
   }
 
   function applyI18n(root) {
@@ -746,7 +832,10 @@
       try { history.replaceState(null, '', '#' + name); } catch (e) { /* ignore */ }
     }
     if (name === 'games') refreshGames();
-    if (name === 'admin') refreshBuilds();
+    if (name === 'admin') {
+      refreshBuilds();
+      refreshAdminCert();
+    }
     if (name === 'signer') {
       // The frame is lazy-loaded; make sure it starts loading when the tab
       // is actually shown.
@@ -813,8 +902,11 @@
         '<div class="art" aria-hidden="true">K</div>' +
         '<div><h3></h3><div class="meta"></div></div>';
       top.querySelector('h3').textContent = game.name || 'KORRIDOR';
-      top.querySelector('.meta').textContent =
-        (game.version ? game.version : '') + (game.size ? ' · ' + fmtSize(game.size) : '');
+      var meta = (game.version ? game.version : '') + (game.size ? ' · ' + fmtSize(game.size) : '');
+      // The bundle id is what tells two games apart on the phone: two apps
+      // with the same bundle id replace each other.
+      if (game.bundleId) meta += ' · ' + t('game.appId', { id: game.bundleId });
+      top.querySelector('.meta').textContent = meta;
       card.appendChild(top);
 
       var badge = document.createElement('div');
@@ -871,6 +963,58 @@
         lastGames = [];
         renderGames();
         setNote('games.unreachable');
+      });
+  }
+
+  /* ---------------------------------------------------------- certificate */
+  /**
+   * Is this page the local server?
+   *
+   * The admin area belongs to the local server (localhost:8080). The public
+   * page does not show it at all, and the Worker turns the admin API away
+   * when the request does not come from the local server.
+   */
+  function isLocalAdminHost() {
+    var host = (location.hostname || '').toLowerCase();
+    var port = location.port || '';
+    var loopback = host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+    var tailnet = host === 'xlin-1';
+    if (!loopback && !tailnet) return false;
+    // The admin area belongs to the local server on port 8080.
+    return port === '8080';
+  }
+
+  var certPill = document.getElementById('certPill');
+  var certPillText = document.getElementById('certPillText');
+
+  function refreshCertStatus() {
+    if (!certPill) return;
+    fetch(API_BASE + '/cert/status', { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        var cert = (data && data.certificate) || null;
+        certPill.hidden = false;
+        certPill.classList.remove('ok', 'bad');
+        if (!cert) {
+          certPillText.textContent = t('hub.certUnknown');
+          return;
+        }
+        if (cert.revoked) {
+          certPill.classList.add('bad');
+          certPillText.textContent = t('hub.certRevoked');
+          certPill.title = cert.name + ' · ' + (cert.profileExpiresAt || '');
+          return;
+        }
+        certPill.classList.add('ok');
+        certPillText.textContent = cert.daysLeft !== null && cert.daysLeft !== undefined
+          ? t('hub.certDays', { days: cert.daysLeft })
+          : t('hub.certActive');
+        certPill.title = cert.name + (cert.bundleId ? ' · ' + cert.bundleId : '');
+      })
+      .catch(function () {
+        certPill.hidden = false;
+        certPill.classList.remove('ok', 'bad');
+        certPillText.textContent = t('hub.certUnknown');
       });
   }
 
@@ -933,6 +1077,7 @@
         try { sessionStorage.setItem(TOKEN_KEY, adminToken); } catch (e) { /* ignore */ }
         setAdminSignedIn(true);
         refreshBuilds();
+        refreshAdminCert();
       })
       .catch(function () {
         adminError.textContent = t('admin.loginFailed');
@@ -1093,6 +1238,60 @@
       });
   }
 
+  /* ------------------------------------------------- the certificate (admin) */
+  var adminCertName = document.getElementById('adminCertName');
+  var adminCertMeta = document.getElementById('adminCertMeta');
+  var adminCertWarn = document.getElementById('adminCertWarn');
+  var adminRotateCert = document.getElementById('adminRotateCert');
+
+  function refreshAdminCert() {
+    if (!adminCertMeta) return;
+    api('/certs')
+      .then(function (data) {
+        var cert = (data && data.certificate) || null;
+        var usable = (data && data.usable) || 0;
+        var valid = (data && data.valid) || 0;
+        if (!cert) {
+          adminCertMeta.textContent = t('admin.certUnknown');
+          return;
+        }
+        adminCertName.textContent = cert.name || t('admin.certTitle');
+        var bits = [];
+        if (cert.bundleId) bits.push(t('admin.certBundle', { id: cert.bundleId }));
+        if (cert.profileExpiresAt) bits.push(t('admin.certExpires', { date: cert.profileExpiresAt.slice(0, 10) }));
+        bits.push(t('admin.certCount', { valid: valid, usable: usable }));
+        adminCertMeta.textContent = bits.join(' · ');
+        if (cert.revoked) {
+          adminCertWarn.hidden = false;
+          adminCertWarn.textContent = t('admin.certRevokedWarning');
+        } else {
+          adminCertWarn.hidden = true;
+        }
+      })
+      .catch(function () {
+        adminCertMeta.textContent = t('admin.certFailed');
+      });
+  }
+
+  function rotateCert() {
+    if (!adminRotateCert) return;
+    adminRotateCert.disabled = true;
+    api('/admin/rotate-cert', { method: 'POST', token: adminToken, body: {} })
+      .then(function (data) {
+        var cert = (data && data.certificate) || null;
+        if (cert) toast(t('admin.certRotated', { name: cert.name || cert.bundleId || cert.id }));
+        refreshAdminCert();
+        refreshCertStatus();
+      })
+      .catch(function (err) {
+        toast(err && err.message ? err.message : t('admin.certRotateFailed'));
+      })
+      .then(function () {
+        adminRotateCert.disabled = false;
+      });
+  }
+  if (adminRotateCert) adminRotateCert.addEventListener('click', rotateCert);
+
   document.getElementById('adminLoginBtn').addEventListener('click', signIn);
   adminPassword.addEventListener('keydown', function (e) {
     if (e.key === 'Enter') signIn();
@@ -1123,12 +1322,26 @@
   }
   document.getElementById('signerOpen').href = SIGNER_URL + '?lang=' + encodeURIComponent(lang);
 
+  // The admin area only exists on the local server: on the public page the
+  // tab and its panel are gone.
+  if (!isLocalAdminHost()) {
+    var adminTab = document.getElementById('tab-admin');
+    var adminPanel = document.getElementById('panel-admin');
+    if (adminTab) {
+      adminTab.classList.add('hidden');
+      tabs = tabs.filter(function (tab) { return tab !== adminTab; });
+    }
+    if (adminPanel) adminPanel.classList.add('hidden');
+  }
+
   setAdminSignedIn(!!adminToken);
 
   var initial = (location.hash || '').replace('#', '');
   selectTab(initial || 'games', false);
   refreshGames();
   setInterval(refreshGames, 30000);
+  refreshCertStatus();
+  setInterval(refreshCertStatus, 10 * 60 * 1000);
 })();
 </script>
 </body>
