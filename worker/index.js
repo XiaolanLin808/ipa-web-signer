@@ -153,13 +153,13 @@ export default {
       console.error('cleanup failed:', e);
     }
     try {
-      // The certificate service changes its certificates from time to time
-      // (and revokes them), so the list is refreshed every hour.
-      const catalogue = await buildCertificateCatalogue(env);
-      if (catalogue) {
-        const usable = catalogue.certificates.filter((c) => c.p12Available).length;
-        const valid = catalogue.certificates.filter((c) => !c.revoked).length;
-        console.log(`certificate catalogue: ${usable} usable, ${valid} not revoked`);
+      // Certificate 24 can be revoked at any time, so its state is checked
+      // against api.sideloading.net every hour as well.
+      const certificate = await checkCertificateWithService(CERT_REPO_CERTIFICATE);
+      if (certificate) {
+        console.log(`certificate 24: ${certificate.status} (${certificate.statusSource})`);
+      } else {
+        console.warn('certificate 24: the status check failed');
       }
     } catch (e) {
       console.error('certificate refresh failed:', e);
@@ -1359,19 +1359,12 @@ async function handleAdmin(request, env, path, corsHeaders) {
     return jsonResponse({ success: true, decision, id, published: false, removed }, corsHeaders);
   }
 
-  // POST /api/admin/rotate-cert -> use another signing certificate.
-  //
-  // Every certificate allows exactly one bundle id, so a new certificate is
-  // also a new app id: two games signed with two certificates live side by
-  // side on one iPhone instead of replacing each other.
+  // Certificate 24 is fixed. An old page may still call this route, but it
+  // must not be able to switch the build to another identity.
   if (action === 'rotate-cert' && request.method === 'POST') {
-    const result = await rotateCertificate(env, bucket);
-    if (!result.ok) {
-      return jsonResponse({ error: result.error }, { status: 500, headers: corsHeaders });
-    }
     return jsonResponse(
-      { success: true, certificate: result.certificate, previous: result.previous },
-      corsHeaders
+      { error: 'The signing certificate is fixed at certificate 24.' },
+      { status: 409, headers: corsHeaders }
     );
   }
 
@@ -1381,40 +1374,26 @@ async function handleAdmin(request, env, path, corsHeaders) {
 /* ----------------------------------------------------------- certificates */
 
 /**
- * The certificates that the signing service offers.
+ * The signing certificate is certificate 24, kept in certs/.
  *
- * The service publishes two lists:
- *
- *   /api/certificates/list/all          the certificates whose private key
- *                                       is published as a p12 file
- *   /api/certificates/list/missingP12   the certificates whose profile is
- *                                       published but whose key is not
- *
- * Both lists are checked against Apple's OCSP responder by the service
- * itself: the status in the list says whether Apple still considers the
- * certificate valid.
- *
- * Every certificate allows exactly one bundle id (the app id of its
- * provisioning profile). That is why a new certificate is needed for every
- * game: two apps with the same bundle id replace each other on the phone.
+ * The Worker asks api.sideloading.net to check that exact p12 and reports
+ * the Signed / Revoked answer in the page. The workflow always receives
+ * cert_id 24 and imports the same p12 and provisioning profile.
  */
 
-// The service and its old address (both serve the same endpoints).
-const CERT_SERVICE_URLS = ['https://sideloading.net', 'https://api.sideloading.net'];
-// Where the catalogue is kept.
-const CERT_CATALOGUE_KEY = 'admin/certs.json';
-const CERT_CURRENT_KEY = 'admin/cert.json';
-// How long the catalogue is used before it is fetched again.
-const CERT_CATALOGUE_MAX_AGE_MS = 60 * 60 * 1000; // 1 hour
-// The certificate that the repository holds (certs/): it is the fallback when
-// the service cannot be reached.
-const CERT_DEFAULT_KEY = 'download:19';
-// The same certificate, with the values that are known without asking the
-// service. It is used when the service cannot be reached at all.
+// The API host is the source of truth for the certificate state.
+const CERT_API_URL = 'https://api.sideloading.net';
+// Certificate 24 is the signing certificate in certs/. It is fixed: the
+// signing workflow uses that copy instead of downloading another identity.
+const CERT_DEFAULT_KEY = 'repo:24';
+const CERT_REPO_ID = '24';
+const CERT_REPO_P12_URL = 'https://raw.githubusercontent.com/XiaolanLin808/ipa-web-signer/master/certs/cert.p12';
+const CERT_REPO_PASSWORD_URL = 'https://raw.githubusercontent.com/XiaolanLin808/ipa-web-signer/master/certs/password.txt';
+// The values of certificate 24 that are known without asking the service.
 const CERT_REPO_CERTIFICATE = {
   key: CERT_DEFAULT_KEY,
-  source: 'download',
-  id: '19',
+  source: 'repo',
+  id: CERT_REPO_ID,
   name: 'Ecolab Inc (epiddev)',
   team: '3YYH3MTSSU',
   appId: '3YYH3MTSSU.com.apps.epid',
@@ -1422,10 +1401,6 @@ const CERT_REPO_CERTIFICATE = {
   profileExpiresAt: '2027-09-06T00:00:00Z',
   p12Available: true,
 };
-// How many profiles are downloaded in one request. A Worker may only make a
-// limited number of subrequests, so the values are read a few at a time and
-// kept in the catalogue.
-const CERT_RESOLVE_BUDGET = 8;
 // The admin area belongs to the local server.
 const ADMIN_LOCAL_ORIGINS = [
   'http://localhost:8080',
@@ -1448,267 +1423,80 @@ function isLocalAdminOrigin(request) {
   return ADMIN_LOCAL_ORIGINS.includes(origin);
 }
 
-/** Fetch a JSON document from the certificate service. */
-async function fetchCertJson(path) {
-  for (const base of CERT_SERVICE_URLS) {
-    try {
-      const response = await fetch(base + path, {
-        headers: { 'User-Agent': 'korridor-ipa-signer' },
-      });
-      if (!response.ok) continue;
-      const data = await response.json();
-      if (Array.isArray(data)) return data;
-    } catch (e) {
-      // Try the next address.
-    }
-  }
-  return [];
-}
-
-/** Fetch a file from the certificate service (null when it is not there). */
-async function fetchCertBytes(path) {
-  for (const base of CERT_SERVICE_URLS) {
-    try {
-      const response = await fetch(base + path, {
-        headers: { 'User-Agent': 'korridor-ipa-signer' },
-      });
-      if (!response.ok) continue;
-      const buffer = await response.arrayBuffer();
-      if (!buffer || buffer.byteLength < 32) continue;
-      return new Uint8Array(buffer);
-    } catch (e) {
-      // Try the next address.
-    }
-  }
-  return null;
-}
-
-/**
- * The values of a provisioning profile that matter here.
- *
- * The profile is a signed blob with a property list inside it. The list is
- * read with a few regular expressions: the Worker has no property list
- * parser, and only four values are needed.
- */
-function readProfileValues(bytes) {
-  const text = new TextDecoder().decode(bytes);
-  const start = text.indexOf('<?xml');
-  const end = text.indexOf('</plist>');
-  const xml = start >= 0 && end > start ? text.slice(start, end) : text;
-
-  const stringValue = (key) => {
-    const match = new RegExp(`<key>${key}</key>\\s*<(string|date)>([\\s\\S]*?)</\\1>`).exec(xml);
-    return match ? match[2].trim() : '';
-  };
-
-  const teamMatch = /<key>TeamIdentifier<\/key>\s*<array>\s*<string>([^<]*)<\/string>/.exec(xml);
-  const appId = stringValue('application-identifier');
-  const team = teamMatch ? teamMatch[1].trim() : (appId.includes('.') ? appId.split('.')[0] : '');
-  const bundleId = team && appId.startsWith(`${team}.`) ? appId.slice(team.length + 1) : appId;
-
-  return {
-    profileName: stringValue('Name'),
-    team,
-    appId,
-    bundleId,
-    profileExpiresAt: stringValue('ExpirationDate'),
-  };
-}
-
-/**
- * Fetch the whole catalogue from the service.
- *
- * The two lists tell which certificates exist and whether Apple still
- * considers them valid. The profile of a certificate (which holds its bundle
- * id) is only read when it is really needed: one request per certificate
- * keeps every run below the subrequest limit of the Worker.
- */
-async function buildCertificateCatalogue(env) {
-  const bucket = b2GamesTarget(env);
-  if (!targetConfigured(bucket)) return null;
-
-  const downloadable = await fetchCertJson('/api/certificates/list/all');
-  const withoutKey = await fetchCertJson('/api/certificates/list/missingP12');
-  const certificates = [];
-
-  for (const item of downloadable) {
-    certificates.push({
-      key: `download:${item.id}`,
-      source: 'download',
-      id: String(item.id),
-      name: item.name || '',
-      status: item.status || '',
-      revoked: /revok/i.test(item.status || ''),
-      team: '',
-      appId: '',
-      bundleId: '',
-      profileExpiresAt: '',
-      validTo: item.valid_to || '',
-      p12Available: true,
+/** Fetch a small text file from an exact URL. */
+async function fetchTextUrl(url) {
+  try {
+    const response = await fetch(url, {
+      headers: { 'User-Agent': 'korridor-ipa-signer' },
     });
+    if (!response.ok) return '';
+    return (await response.text()).trim();
+  } catch (e) {
+    return '';
   }
-
-  for (const item of withoutKey) {
-    certificates.push({
-      key: `missingP12:${item.id}`,
-      source: 'missingP12',
-      id: String(item.id),
-      name: item.name || '',
-      status: item.status || '',
-      revoked: /revok/i.test(item.status || ''),
-      team: '',
-      appId: '',
-      bundleId: '',
-      profileExpiresAt: '',
-      validTo: item.valid_to || '',
-      p12Available: false,
-    });
-  }
-
-  // The service did not answer: the certificate of the repository is used.
-  if (!certificates.length) {
-    certificates.push(Object.assign({}, CERT_REPO_CERTIFICATE, {
-      status: 'unknown',
-      revoked: false,
-    }));
-  }
-
-  // The bundle ids that were read earlier are kept: a profile is only
-  // downloaded once. A certificate with a new name has a new profile, so
-  // its bundle id is read again.
-  const previous = await b2GetJson(bucket, CERT_CATALOGUE_KEY);
-  if (previous && Array.isArray(previous.certificates)) {
-    for (const certificate of certificates) {
-      const entry = previous.certificates.find((c) => c.key === certificate.key);
-      if (!entry) continue;
-      if (entry.name && certificate.name && entry.name !== certificate.name) continue;
-      certificate.team = certificate.team || entry.team || '';
-      certificate.appId = certificate.appId || entry.appId || '';
-      certificate.bundleId = certificate.bundleId || entry.bundleId || '';
-      certificate.profileExpiresAt = certificate.profileExpiresAt || entry.profileExpiresAt || '';
-    }
-  }
-
-  const catalogue = { certificates, updatedAt: new Date().toISOString() };
-  await b2PutJson(bucket, CERT_CATALOGUE_KEY, catalogue);
-  return catalogue;
-}
-
-/** Keep the catalogue (with the bundle ids that were read) in the bucket. */
-async function saveCertificateCatalogue(env, catalogue) {
-  const bucket = b2GamesTarget(env);
-  if (!targetConfigured(bucket) || !catalogue) return false;
-  return b2PutJson(bucket, CERT_CATALOGUE_KEY, catalogue);
 }
 
 /**
- * The bundle id of a certificate.
+ * Ask the certificate API about the exact p12 that will be used.
  *
- * It is in the provisioning profile of the certificate. The value is kept in
- * the catalogue, so the profile is only downloaded once per certificate.
+ * The endpoint checks the certificate itself and returns "Signed" or
+ * "Revoked", so the page does not depend on a cached catalogue status.
  */
-async function resolveBundleId(env, certificate, catalogue) {
-  if (!certificate || certificate.bundleId) return certificate;
-  if (certificate.source !== 'download') return certificate;
+async function checkCertificateWithService(certificate) {
+  if (!certificate || certificate.source !== 'repo') return null;
 
-  const bytes = await fetchCertBytes(
-    `/api/certificates/download/${certificate.id}/cert.mobileprovision`
-  );
-  if (!bytes) return certificate;
-  const profile = readProfileValues(bytes);
-  certificate.team = profile.team || certificate.team;
-  certificate.appId = profile.appId || certificate.appId;
-  certificate.bundleId = profile.bundleId || certificate.bundleId;
-  certificate.profileExpiresAt = profile.profileExpiresAt || certificate.profileExpiresAt;
+  // Certificate 24 is the copy in certs/. The API checks that exact file,
+  // not one of the other certificates in its catalogue.
+  const p12Url = CERT_REPO_P12_URL;
+  const password = await fetchTextUrl(CERT_REPO_PASSWORD_URL);
+  if (!password) return null;
 
-  // Keep it for the next request.
-  if (catalogue && Array.isArray(catalogue.certificates)) {
-    const entry = catalogue.certificates.find((c) => c.key === certificate.key);
-    if (entry) {
-      entry.team = certificate.team;
-      entry.appId = certificate.appId;
-      entry.bundleId = certificate.bundleId;
-      entry.profileExpiresAt = certificate.profileExpiresAt;
+  const form = new FormData();
+  form.append('p12_url', p12Url);
+  form.append('password', password);
+
+  try {
+    const response = await fetch(`${CERT_API_URL}/api/certchecker/checkCert`, {
+      method: 'POST',
+      headers: { 'User-Agent': 'korridor-ipa-signer' },
+      body: form,
+    });
+    if (!response.ok) return null;
+
+    const data = await response.json();
+    const details = data && data.p12;
+    if (!details) return null;
+
+    // Do not apply the answer if the service ever serves a different team.
+    const checkedTeam = String(details['Team ID'] || '');
+    if (certificate.team && checkedTeam && checkedTeam !== certificate.team) {
+      console.warn(`certificate checker returned team ${checkedTeam} for ${certificate.key}`);
+      return null;
     }
+
+    const rawStatus = String(details.Status || details.status || '').trim().toLowerCase();
+    if (rawStatus !== 'signed' && rawStatus !== 'revoked') return null;
+
+    return {
+      status: rawStatus === 'signed' ? 'Signed' : 'Revoked',
+      revoked: rawStatus === 'revoked',
+      revocationTime: String(details['Revocation Time'] || ''),
+      checkedAt: new Date().toISOString(),
+      statusSource: CERT_API_URL,
+    };
+  } catch (e) {
+    console.warn(`certificate check failed for ${certificate.key}: ${e.message}`);
+    return null;
   }
-  return certificate;
 }
 
-/** The catalogue, from the bucket (or a fresh one when it is too old). */
-async function getCertificateCatalogue(env) {
-  const bucket = b2GamesTarget(env);
-  if (!targetConfigured(bucket)) return { certificates: [], updatedAt: '' };
-  const stored = await b2GetJson(bucket, CERT_CATALOGUE_KEY);
-  const updatedAt = stored && stored.updatedAt ? Date.parse(stored.updatedAt) : 0;
-  if (stored && Date.now() - updatedAt < CERT_CATALOGUE_MAX_AGE_MS) return stored;
-  const fresh = await buildCertificateCatalogue(env);
-  return fresh || stored || { certificates: [], updatedAt: '' };
-}
-
-/** The certificate the admin picked (the repository certificate by default). */
+/** Certificate 24 is fixed, so there is no admin-selected alternative. */
 async function getCurrentCertificate(env) {
-  const bucket = b2GamesTarget(env);
-  if (!targetConfigured(bucket)) return null;
-  const stored = await b2GetJson(bucket, CERT_CURRENT_KEY);
-  if (stored && stored.key) return stored;
-  return { key: CERT_DEFAULT_KEY, source: 'download', id: CERT_DEFAULT_KEY.split(':')[1], selectedBy: 'default' };
-}
-
-/** Remember the certificate the admin picked. */
-async function setCurrentCertificate(env, certificate, selectedBy) {
-  const bucket = b2GamesTarget(env);
-  if (!targetConfigured(bucket)) return false;
-  const record = {
-    key: certificate.key,
-    source: certificate.source,
-    id: certificate.id,
-    name: certificate.name,
-    team: certificate.team,
-    bundleId: certificate.bundleId,
-    status: certificate.status,
-    revoked: certificate.revoked,
-    profileExpiresAt: certificate.profileExpiresAt,
-    selectedBy: selectedBy || 'admin',
-    selectedAt: new Date().toISOString(),
-  };
-  return b2PutJson(bucket, CERT_CURRENT_KEY, record);
-}
-
-/**
- * The certificate that the next build is signed with.
- *
- * The picked certificate is used as long as no other build uses its bundle
- * id. As soon as a game is signed with it, the next build moves to a
- * certificate with a free bundle id: that is what keeps two games on the
- * phone apart instead of letting the second one replace the first.
- */
-async function pickSigningCertificate(env, catalogue, pickedKey, usedBundleIds) {
-  const usable = (catalogue.certificates || []).filter((c) => c.p12Available);
-  if (!usable.length) return null;
-  const isFree = (c) => c.bundleId && !usedBundleIds.has(c.bundleId);
-  const picked = usable.find((c) => c.key === pickedKey);
-
-  // The picked certificate first, then the others (newest first).
-  const order = picked
-    ? [picked].concat(usable.filter((c) => c !== picked))
-    : usable;
-
-  let budget = CERT_RESOLVE_BUDGET;
-  let known = null;
-  for (const candidate of order) {
-    if (!candidate.bundleId && budget > 0) {
-      // The bundle id is in the profile of the certificate.
-      await resolveBundleId(env, candidate, catalogue);
-      budget -= 1;
-    }
-    if (!candidate.bundleId) continue;
-    if (!known) known = candidate;
-    if (isFree(candidate)) return candidate;
-  }
-
-  // Every certificate whose bundle id is known is in use already: the picked
-  // one is used anyway and the admin sees the warning.
-  return known || picked || usable[0];
+  return Object.assign({}, CERT_REPO_CERTIFICATE, {
+    status: 'unknown',
+    revoked: false,
+    selectedBy: 'fixed',
+  });
 }
 
 /** The certificate in the shape the page uses. */
@@ -1725,13 +1513,16 @@ function publicCertificate(certificate) {
     bundleId: certificate.bundleId || '',
     status: certificate.status || '',
     revoked: !!certificate.revoked,
+    revocationTime: certificate.revocationTime || '',
+    checkedAt: certificate.checkedAt || '',
+    statusSource: certificate.statusSource || '',
     profileExpiresAt: certificate.profileExpiresAt || '',
     daysLeft: expires ? Math.round((expires - Date.now()) / (24 * 60 * 60 * 1000)) : null,
     p12Available: !!certificate.p12Available,
     selectedBy: certificate.selectedBy || '',
-    // The certificate of the repository is also kept in certs/, so the
-    // signing runner can use it when the service cannot be reached.
-    repoFallback: certificate.key === CERT_DEFAULT_KEY,
+    // Certificate 24 is kept in certs/ and is the identity the signing
+    // runner uses.
+    repoFallback: certificate.source === 'repo' || certificate.key === CERT_DEFAULT_KEY,
   };
 }
 
@@ -1740,101 +1531,41 @@ function publicCertificate(certificate) {
  * GET /api/cert/status the same, but only what the page badge needs
  */
 async function handleCerts(request, env, path, corsHeaders) {
-  const bucket = b2GamesTarget(env);
-  if (!targetConfigured(bucket)) {
-    return jsonResponse(
-      { error: 'B2 is not configured. Set B2_ACCESS_KEY_ID and B2_SECRET_ACCESS_KEY.' },
-      { status: 500, headers: corsHeaders }
-    );
+  const next = await getCurrentCertificate(env);
+  const picked = Object.assign({}, next);
+
+  // Ask the certificate API about the exact p12 of certificate 24. The file
+  // in certs/ is the same one that the signing workflow imports.
+  const checked = await checkCertificateWithService(next);
+  if (checked) {
+    Object.assign(next, checked);
+    if (picked && picked.key === next.key) Object.assign(picked, checked);
   }
 
-  const catalogue = await getCertificateCatalogue(env);
-  const builds = await collectBuilds(bucket, env);
-  const usedBundleIds = new Set(builds.map((b) => b.bundleId).filter(Boolean));
-  const picked = await getCurrentCertificate(env);
-  const next = await pickSigningCertificate(env, catalogue, picked && picked.key, usedBundleIds);
-
-  // The bundle ids that were read are kept for the next request.
-  await saveCertificateCatalogue(env, catalogue);
-
-  // The picked certificate is filled up with the values of the catalogue, so
-  // the admin sees the name and the bundle id of it.
-  if (picked && !picked.bundleId) {
-    const entry = (catalogue.certificates || []).find((c) => c.key === picked.key);
-    if (entry) Object.assign(picked, entry);
-  }
-
-  const certificates = (catalogue.certificates || []).map(publicCertificate);
-  const usable = certificates.filter((c) => c.p12Available);
-  const valid = usable.filter((c) => !c.revoked);
+  const certificate = publicCertificate(next);
+  const usable = certificate && certificate.p12Available ? 1 : 0;
+  const valid = certificate && !certificate.revoked ? 1 : 0;
+  const updatedAt = certificate && certificate.checkedAt ? certificate.checkedAt : '';
 
   if (path === '/api/cert/status') {
     return jsonResponse({
-      certificate: publicCertificate(next),
+      certificate,
       picked: publicCertificate(picked),
-      usable: usable.length,
-      valid: valid.length,
-      updatedAt: catalogue.updatedAt || '',
+      usable,
+      valid,
+      updatedAt,
     }, corsHeaders);
   }
 
   return jsonResponse({
-    certificate: publicCertificate(next),
+    certificate,
     picked: publicCertificate(picked),
-    certificates,
-    usedBundleIds: Array.from(usedBundleIds),
-    usable: usable.length,
-    valid: valid.length,
-    updatedAt: catalogue.updatedAt || '',
+    certificates: certificate ? [certificate] : [],
+    usedBundleIds: [],
+    usable,
+    valid,
+    updatedAt,
   }, corsHeaders);
-}
-
-/**
- * Move to another certificate.
- *
- * The button in the admin area rotates through the certificates of the
- * service. Certificates whose bundle id is already used by a build are
- * skipped, so the next game is a new app on the phone.
- */
-async function rotateCertificate(env, bucket) {
-  const catalogue = await getCertificateCatalogue(env);
-  const usable = (catalogue.certificates || []).filter((c) => c.p12Available);
-  if (!usable.length) {
-    return { ok: false, error: 'The certificate service does not offer any certificate with a private key.' };
-  }
-
-  const builds = await collectBuilds(bucket, env);
-  const usedBundleIds = new Set(builds.map((b) => b.bundleId).filter(Boolean));
-  const current = await getCurrentCertificate(env);
-  const start = Math.max(0, usable.findIndex((c) => c.key === (current && current.key)));
-
-  let chosen = null;
-  let budget = CERT_RESOLVE_BUDGET;
-  for (let step = 1; step <= usable.length && !chosen; step++) {
-    const candidate = usable[(start + step) % usable.length];
-    if (!candidate.bundleId && budget > 0) {
-      await resolveBundleId(env, candidate, catalogue);
-      budget -= 1;
-    }
-    if (candidate.bundleId && usedBundleIds.has(candidate.bundleId)) continue;
-    // The private key has to be there: the signing runner downloads it.
-    const p12 = await fetchCertBytes(`/api/certificates/download/${candidate.id}/cert.p12`);
-    if (!p12) continue;
-    chosen = candidate;
-  }
-  if (!chosen) {
-    // Every bundle id is in use already: rotate anyway, the admin sees the
-    // warning in the certificate list.
-    chosen = usable[(start + 1) % usable.length];
-  }
-
-  await saveCertificateCatalogue(env, catalogue);
-  await setCurrentCertificate(env, chosen, 'admin');
-  return {
-    ok: true,
-    certificate: publicCertificate(chosen),
-    previous: publicCertificate(current),
-  };
 }
 
 /* ------------------------------------------------------------------ games */

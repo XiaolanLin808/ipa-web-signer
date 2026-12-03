@@ -625,10 +625,8 @@ const CONFIG={
 // The signer runs inside the hub, which has the title and the language
 // picker of its own.
 if(window.parent!==window)document.documentElement.classList.add('embedded');
-// The certificate that signs the build. The page does not choose it: the
-// Worker picks the certificate whose bundle id is not used by another game
-// yet, so two games can live side by side on one iPhone. CERT_ID is only the
-// fallback for the certificate in the repository.
+// Certificate 24 is the signing certificate in certs/. It is fixed, so the
+// workflow always imports the same p12 and provisioning profile.
 const CERT_ID="24";
 const state={
   ipaStagingKey:null,
@@ -1358,15 +1356,11 @@ document.getElementById('signBtn').addEventListener('click',async function(){
     // The dylibs that were uploaded for this build. They are injected into
     // the app by the runner.
     const dylibStagingKeys=dylibs.map(d=>d.key).join(',');
-    // The certificate is not chosen on the page: the Worker picks the one
-    // whose bundle id is not used by another game yet, so the new game does
-    // not replace the one that is already installed.
+    // The Worker reports certificate 24. Keep the workflow id explicit so a
+    // missing or stale Worker answer can never switch the signing identity.
     const certificate=state.certificate||{};
-    const certId=certificate.source==='download'&&certificate.id?certificate.id:CERT_ID;
-    // The certificate of the repository is also kept in certs/: when the
-    // service cannot be reached the runner may use that copy. For every
-    // other certificate the run stops, because another certificate would
-    // give the app another bundle id.
+    const certId=CERT_ID;
+    // The runner uses the copy in certs/ for certificate 24.
     const certFallback=certificate.repoFallback?'repo':'';
     await triggerWorkflow({
       request_id:requestId,

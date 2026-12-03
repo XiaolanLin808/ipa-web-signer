@@ -51,24 +51,20 @@ password are public too.
 
 ## The certificates
 
-A provisioning profile allows exactly **one** bundle id. Two apps with the
-same bundle id replace each other on the phone, so every game needs its own
-certificate. The page does not choose one - the Worker does:
+The builds are signed with **certificate 24**, the p12 and provisioning
+profile in `certs/`. The identity is fixed:
 
-* the certificate service (`sideloading.net`) publishes the certificates it
-  has, together with the state that Apple gives them (`❌ Revoked` /
-  `✅ Signed`);
-* the Worker keeps that list in B2 (`admin/certs.json`), refreshes it every
-  hour and picks the certificate whose bundle id no build uses yet
-  (`admin/cert.json` is the one the admin picked);
-* the page sends that certificate to the signing runner, which downloads the
-  p12 and the profile from the service (the copy in `certs/` is the fallback
-  for the certificate that is in the repository);
-* the header of the page shows the state of the certificate that the next
-  build uses, so it is visible at any time.
+* the page always sends `cert_id: 24` to the signing workflow;
+* the workflow imports `certs/cert.p12` and `certs/cert.mobileprovision`
+  instead of downloading another identity;
+* the Worker asks `api.sideloading.net`'s certchecker endpoint about that
+  exact p12 and uses the returned `Signed` / `Revoked` state;
+* the header of the page shows the state of certificate 24, so it is visible
+  at any time.
 
-The admin area has a **Use another certificate** button: it moves to the
-next certificate with a free bundle id.
+A provisioning profile allows exactly one bundle id. Two apps signed with
+certificate 24 therefore have the same bundle id and replace each other on
+the phone.
 
 ### The admin area is only on the local server
 
@@ -82,13 +78,12 @@ API even with the right password.
 | Route | What it does |
 | --- | --- |
 | `GET /api/games` | the builds that an admin published (the Games tab) |
-| `GET /api/certs` | the certificate catalogue and the certificate for the next build |
+| `GET /api/certs` | certificate 24 and its current status |
 | `GET /api/cert/status` | the same, but only what the badge in the header needs |
 | `GET /api/storage` | how full the two buckets are |
 | `POST /api/admin/login` | the admin password in, the token out |
 | `GET /api/admin/builds` | every build that was signed |
 | `POST /api/admin/review` | approve, reject or unpublish a build |
-| `POST /api/admin/rotate-cert` | use another signing certificate |
 | `POST /api/github/workflow/dispatch` | starts a signing run |
 | `GET /api/github/workflow/runs` | the runs (the page follows its own run) |
 | `POST /api/staging/multipart/init` | starts a multipart upload |

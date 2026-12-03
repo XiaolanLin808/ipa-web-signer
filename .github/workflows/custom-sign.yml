@@ -46,12 +46,12 @@ on:
         required: true
         type: string
       cert_id:
-        description: 'Certificate ID of the signing service (sideloading.net). The page sends the id of the certificate whose bundle id is not used by another game yet; 24 means the copy in certs/.'
+        description: 'Signing certificate id. Certificate 24 is the fixed p12 and provisioning profile in certs/.'
         required: false
         default: '24'
         type: string
       cert_fallback:
-        description: 'When the service cannot be reached: "repo" uses the certificate in certs/ (only allowed when cert_id is the same certificate), anything else stops the run.'
+        description: 'Deprecated compatibility input. Certificate 24 always comes from certs/.'
         required: false
         default: ''
         type: string
@@ -116,57 +116,25 @@ jobs:
       # ---------------------------------------------------------------------
       # Certificate + provisioning profile first.
       #
-      # The certificate comes from the signing service (sideloading.net). Its
-      # id is sent by the page: the Worker picks the certificate whose bundle
-      # id is not used by another game yet, so two games can live side by
-      # side on one iPhone instead of replacing each other.
-      #
-      # The copy in the repository (certs/) is the fallback for when the
-      # service cannot be reached.
+      # Certificate 24 is the fixed signing identity. Its p12 and provisioning
+      # profile live in certs/, so the workflow imports the same files for
+      # every build.
       # ---------------------------------------------------------------------
       - name: Prepare certificate
         env:
           CERT_ID: ${{ inputs.cert_id }}
-          CERT_FALLBACK: ${{ inputs.cert_fallback }}
         run: |
           set -euo pipefail
-          CERT_SERVICE="https://sideloading.net"
 
-          echo "Using certificate ID: ${CERT_ID}"
-
-          # A certificate id of 24 means "the certificate in the repository":
-          # that is the fallback and the default of this input.
-          if [ -n "${CERT_ID}" ] && [ "${CERT_ID}" != "24" ]; then
-            if curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors \
-                 -o /tmp/cert.p12 \
-                 "${CERT_SERVICE}/api/certificates/download/${CERT_ID}/cert.p12" \
-              && curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors \
-                 -o /tmp/profile.mobileprovision \
-                 "${CERT_SERVICE}/api/certificates/download/${CERT_ID}/cert.mobileprovision" \
-              && curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors \
-                 -o /tmp/cert-password.txt \
-                 "${CERT_SERVICE}/api/certificates/download/${CERT_ID}/password"; then
-              P12_PASSWORD=$(tr -d '\r\n' < /tmp/cert-password.txt)
-              echo "Certificate ${CERT_ID} downloaded from the certificate service."
-            else
-              rm -f /tmp/cert.p12 /tmp/profile.mobileprovision /tmp/cert-password.txt
-              if [ "${CERT_FALLBACK}" = "repo" ]; then
-                echo "::warning::Could not download certificate ${CERT_ID} from the service - using the certificate in the repository"
-              else
-                echo "::error::Could not download certificate ${CERT_ID} from the service."
-                echo "::error::Signing with another certificate would give the app another bundle id, so the run stops here."
-                exit 1
-              fi
-            fi
+          if [ "${CERT_ID}" != "24" ]; then
+            echo "::error::Only signing certificate 24 is allowed."
+            exit 1
           fi
 
-          if [ ! -s /tmp/cert.p12 ] || [ ! -s /tmp/profile.mobileprovision ]; then
-            rm -f /tmp/cert.p12 /tmp/profile.mobileprovision
-            cp certs/cert.p12 /tmp/cert.p12
-            cp certs/cert.mobileprovision /tmp/profile.mobileprovision
-            P12_PASSWORD=$(tr -d '\r\n' < certs/password.txt)
-            echo "Using the certificate from the repository (certs/)."
-          fi
+          echo "Using certificate ID: 24"
+          cp certs/cert.p12 /tmp/cert.p12
+          cp certs/cert.mobileprovision /tmp/profile.mobileprovision
+          P12_PASSWORD=$(tr -d '\r\n' < certs/password.txt)
 
           echo "P12_PASSWORD=$P12_PASSWORD" >> $GITHUB_ENV
 

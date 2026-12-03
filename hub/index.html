@@ -748,7 +748,6 @@
               <strong id="adminCertName" data-i18n="admin.certTitle">Signing certificate</strong>
               <p class="note" id="adminCertMeta" data-i18n="admin.certLoading">Loading…</p>
             </div>
-            <button class="btn btn-primary" id="adminRotateCert" data-i18n="admin.rotateCert">Use another certificate</button>
           </div>
           <p class="note admin-error" id="adminCertWarn" hidden></p>
         </div>
@@ -991,12 +990,9 @@ echo "=== Signing Complete ==="
       'admin.certBundle': 'signed as {id}',
       'admin.certExpires': 'profile valid until {date}',
       'admin.certCount': '{valid} valid, {usable} with a private key',
-      'admin.certRevokedWarning': 'Apple revoked this certificate: new installs fail until another certificate is used.',
+      'admin.certRevokedWarning': 'Apple revoked certificate 24: new installs will fail.',
       'admin.certFailed': 'The certificate could not be read',
-      'admin.certRotated': 'Now signing with {name}',
-      'admin.certRotateFailed': 'The certificate could not be changed',
-      'admin.certLabel': 'certificate {id}',
-      'admin.rotateCert': 'Use another certificate'
+      'admin.certLabel': 'certificate {id}'
     },
     zh: {
       'hub.title': 'Korridor 中转站',
@@ -1061,12 +1057,9 @@ echo "=== Signing Complete ==="
       'admin.certBundle': '签名 ID 为 {id}',
       'admin.certExpires': '描述文件有效期至 {date}',
       'admin.certCount': '{valid} 个有效，{usable} 个有私钥',
-      'admin.certRevokedWarning': 'Apple 已吊销此证书：换用其他证书前新安装会失败。',
+      'admin.certRevokedWarning': 'Apple 已吊销证书 24：新安装将失败。',
       'admin.certFailed': '无法读取证书',
-      'admin.certRotated': '现在使用 {name} 签名',
-      'admin.certRotateFailed': '无法更换证书',
-      'admin.certLabel': '证书 {id}',
-      'admin.rotateCert': '更换证书'
+      'admin.certLabel': '证书 {id}'
     }
   };
 
@@ -1825,7 +1818,6 @@ if (typeof I18N === 'undefined') {
   var adminCertName = document.getElementById('adminCertName');
   var adminCertMeta = document.getElementById('adminCertMeta');
   var adminCertWarn = document.getElementById('adminCertWarn');
-  var adminRotateCert = document.getElementById('adminRotateCert');
 
   function refreshAdminCert() {
     if (!adminCertMeta) return;
@@ -1855,25 +1847,6 @@ if (typeof I18N === 'undefined') {
         adminCertMeta.textContent = t('admin.certFailed');
       });
   }
-
-  function rotateCert() {
-    if (!adminRotateCert) return;
-    adminRotateCert.disabled = true;
-    api('/admin/rotate-cert', { method: 'POST', token: adminToken, body: {} })
-      .then(function (data) {
-        var cert = (data && data.certificate) || null;
-        if (cert) toast(t('admin.certRotated', { name: cert.name || cert.bundleId || cert.id }));
-        refreshAdminCert();
-        refreshCertStatus();
-      })
-      .catch(function (err) {
-        toast(err && err.message ? err.message : t('admin.certRotateFailed'));
-      })
-      .then(function () {
-        adminRotateCert.disabled = false;
-      });
-  }
-  if (adminRotateCert) adminRotateCert.addEventListener('click', rotateCert);
 
   document.getElementById('adminLoginBtn').addEventListener('click', signIn);
   adminPassword.addEventListener('keydown', function (e) {
@@ -1927,10 +1900,8 @@ const CONFIG={
 // The signer runs inside the hub, which has the title and the language
 // picker of its own.
 if(window.parent!==window)document.documentElement.classList.add('embedded');
-// The certificate that signs the build. The page does not choose it: the
-// Worker picks the certificate whose bundle id is not used by another game
-// yet, so two games can live side by side on one iPhone. CERT_ID is only the
-// fallback for the certificate in the repository.
+// Certificate 24 is the signing certificate in certs/. It is fixed, so the
+// workflow always imports the same p12 and provisioning profile.
 const CERT_ID="24";
 const state={
   ipaStagingKey:null,
@@ -2660,15 +2631,11 @@ document.getElementById('signBtn').addEventListener('click',async function(){
     // The dylibs that were uploaded for this build. They are injected into
     // the app by the runner.
     const dylibStagingKeys=dylibs.map(d=>d.key).join(',');
-    // The certificate is not chosen on the page: the Worker picks the one
-    // whose bundle id is not used by another game yet, so the new game does
-    // not replace the one that is already installed.
+    // The Worker reports certificate 24. Keep the workflow id explicit so a
+    // missing or stale Worker answer can never switch the signing identity.
     const certificate=state.certificate||{};
-    const certId=certificate.source==='download'&&certificate.id?certificate.id:CERT_ID;
-    // The certificate of the repository is also kept in certs/: when the
-    // service cannot be reached the runner may use that copy. For every
-    // other certificate the run stops, because another certificate would
-    // give the app another bundle id.
+    const certId=CERT_ID;
+    // The runner uses the copy in certs/ for certificate 24.
     const certFallback=certificate.repoFallback?'repo':'';
     await triggerWorkflow({
       request_id:requestId,

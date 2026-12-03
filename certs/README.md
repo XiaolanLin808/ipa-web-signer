@@ -1,9 +1,8 @@
 ﻿# Signing certificate
 
 The certificate and the provisioning profile used to sign the IPAs are kept
-here so a signing run does not have to download them first. The service that
-used to serve them (`api.sideloading.net`) is gone, and a run that has to
-fetch the certificate is one more thing that can break.
+here so a signing run does not have to download them first. This identity is
+**certificate 24** in the signing workflow and is fixed for every build.
 
 | File | What it is |
 | --- | --- |
@@ -12,8 +11,8 @@ fetch the certificate is one more thing that can break.
 | `password.txt` | The password of the p12 |
 
 **This repository is public, so the certificate and its password are public
-too.** Anyone can sign an app with this identity until the profile expires
-(2027-09-06). Keep that in mind before handing the repository to anyone else.
+too.** Anyone can sign an app with this identity while Apple accepts it.
+Keep that in mind before handing the repository to anyone else.
 
 ## The state of this certificate
 
@@ -22,18 +21,18 @@ Apple says `revoked`). The profile is still valid until 2027-09-06, but iOS
 refuses to install an app that is signed with a revoked identity. The apps
 that are already installed keep working; only new installs fail.
 
-The service that publishes the certificates (`sideloading.net`) lists it as
-`❌ Revoked` as well.
+The service that publishes the certificates (`api.sideloading.net`) lists it as
+`❌ Revoked` as well, and its certchecker endpoint reports the same state for
+this exact p12.
 
-## Where the certificates come from now
+## How the certificate is used
 
-The signing runs use the certificates of the service
-(`https://sideloading.net/api/certificates/...`). The Worker picks the one
-whose bundle id no build uses yet - a profile allows exactly one bundle id,
-and two apps with the same bundle id replace each other on the phone.
+Every signing run receives `cert_id: 24`. The workflow then imports
+`certs/cert.p12` and `certs/cert.mobileprovision` from this folder. It does
+not download another certificate from the service.
 
-The copy in this folder is the **fallback**: it is only used when the
-certificate that was asked for is the one from this folder
-(`cert_id` 24 / the certificate `download:19`) and the service cannot be
-reached. For every other certificate the run stops instead of signing with a
-different identity, because that would give the app another bundle id.
+The Worker checks this exact p12 through
+`https://api.sideloading.net/api/certchecker/checkCert` and shows the
+result in the page. The same file is also published by the service as its
+catalogue certificate `19`, but the workflow never substitutes that id for
+certificate 24.
