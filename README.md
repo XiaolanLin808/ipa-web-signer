@@ -135,5 +135,27 @@ the Worker and the workflow speak. The master key from
 `secure.backblaze.com/B2` works, and `b2/b2-setup.ps1` proves it with a
 real `ListBuckets` call before it uses the key.
 
+### The edge cache
+
+Every game that is downloaded is copied into the Cloudflare edge cache
+(`caches.default` in `worker/index.js`). The first download comes from B2,
+every later download of the same file is served from the edge and does not
+touch B2 - so a repeat install does not use the B2 download cap.
+
+```
+GET /games/signed/<build-id>/<app>.ipa
+  first time:  Worker -> B2 -> user      (X-Edge-Cache: MISS)
+  later:       edge cache -> user        (X-Edge-Cache: HIT)
+```
+
+The edge cache is **not** R2: it is the Cloudflare CDN cache, it does not use
+any R2 space and it is not billed like R2. The R2 buckets keep holding only
+the hub page and the staged uploads.
+
+Two limits are worth knowing: the Cache API refuses files bigger than
+**512 MB** (a bigger file is streamed from B2 every time, `X-Edge-Cache:
+BYPASS`), and the cache lives per data centre, so an install from another
+continent is a miss that goes to B2.
+
 The details (bucket layout, credentials, CORS, the cleanup rules and the
 setup scripts in `b2/`) are in [STORAGE.md](STORAGE.md).

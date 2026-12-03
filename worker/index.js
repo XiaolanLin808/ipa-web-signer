@@ -31,6 +31,11 @@
  * only allows a public bucket once the account has a payment history, so
  * until then the Worker is the public face of the collection.
  *
+ * Every game that is downloaded is copied into the Cloudflare edge cache
+ * (caches.default). A repeat install is then served from the edge and does
+ * not use the daily B2 download cap. The edge cache is a separate storage
+ * system: it does not use any R2 space.
+ *
  * It also runs a scheduled cleanup (see the cron trigger in wrangler.toml):
  * every hour it removes the staged uploads and the unfinished multipart
  * uploads that nobody finished, so the buckets do not fill up with files
@@ -110,9 +115,11 @@ export default {
       // The approved apps themselves: GET /games/<key> streams the object
       // out of the B2 games bucket. Backblaze only hands out a public bucket
       // once the account has a payment history, so the Worker is the public
-      // face of the collection.
+      // face of the collection. A copy of every download is kept in the
+      // Cloudflare edge cache, so a repeat install does not use the B2
+      // download cap.
       if (path.startsWith('/games/')) {
-        return await handleGameFile(request, env, path, corsHeaders);
+        return await handleGameFile(request, env, ctx, path, corsHeaders);
       }
 
       // Health check
@@ -510,14 +517,52 @@ async function handleR2Bucket(request, env, path, corsHeaders, options) {
 
 /* ------------------------------------------------------- B2 games bucket */
 
+// The Cloudflare edge cache holds a copy of every game that is downloaded.
+// A repeat install is then served from the edge and does not touch B2, so
+// it does not use the daily B2 download cap.
+//
+// The edge cache is its own storage system: it does not use any R2 space
+// and it is not billed like R2 either.
+//
+// The Cache API refuses objects bigger than 512 MB, so files above that
+// size are always streamed straight from B2.
+const EDGE_CACHE_MAX_BYTES = 500 * 1024 * 1024;
+
 /**
  * The approved apps, served out of the Backblaze bucket.
  *
  * Backblaze only hands out a public bucket once the account has a payment
  * history, so the Worker streams the files: the bytes come from B2, the URL
  * is permanent and the bucket itself stays private.
+ *
+ * Every answer is copied into the Cloudflare edge cache. The next download
+ * of the same file is served from the edge (X-Edge-Cache: HIT) and does not
+ * count towards the B2 download cap.
  */
-async function handleGameFile(request, env, path, corsHeaders) {
+async function handleGameFile(request, env, ctx, path, corsHeaders) {
+  const key = decodeURIComponent(path.replace('/games/', ''));
+  if (!key || key.includes('..')) {
+    return jsonResponse({ error: 'Not Found' }, { status: 404, headers: corsHeaders });
+  }
+
+  const range = request.headers.get('Range');
+  const cache = caches.default;
+
+  // The cache key is the address of the file without the query string (the
+  // answer does not depend on it). The Range header stays on the key: when
+  // the whole file is in the cache, Cloudflare slices out the part that the
+  // client asked for.
+  const cacheKey = new Request(canonicalCacheUrl(request.url), {
+    method: 'GET',
+    headers: range ? { Range: range } : {},
+  });
+
+  const cached = await cache.match(cacheKey);
+  if (cached) {
+    // HIT: the bytes come from the edge, B2 is not touched at all.
+    return withEdgeCacheState(cached, 'HIT');
+  }
+
   const target = b2GamesTarget(env);
   if (!targetConfigured(target)) {
     return jsonResponse(
@@ -526,12 +571,6 @@ async function handleGameFile(request, env, path, corsHeaders) {
     );
   }
 
-  const key = decodeURIComponent(path.replace('/games/', ''));
-  if (!key || key.includes('..')) {
-    return jsonResponse({ error: 'Not Found' }, { status: 404, headers: corsHeaders });
-  }
-
-  const range = request.headers.get('Range');
   const object = await b2GetObject(target, key, range);
   if (!object.ok) {
     return jsonResponse(
@@ -546,8 +585,71 @@ async function handleGameFile(request, env, path, corsHeaders) {
   headers.set('Cache-Control', 'public,max-age=31536000,immutable');
   if (object.contentLength) headers.set('Content-Length', String(object.contentLength));
   if (object.contentRange) headers.set('Content-Range', object.contentRange);
+
+  // A partial answer (206) and a file that is bigger than the cache limit
+  // cannot be put into the cache: those downloads always come from B2.
+  const cacheable = !range && edgeCacheFits(object.contentLength);
+  headers.set('X-Edge-Cache', cacheable ? 'MISS' : 'BYPASS');
+
   // 206 when the client asked for a part of the file, 200 for the whole one.
-  return new Response(object.body, { status: object.status || 200, headers });
+  const response = new Response(object.body, { status: object.status || 200, headers });
+  if (cacheable) {
+    // The copy in the cache is written in the background: the download of
+    // the client does not wait for it.
+    ctx.waitUntil(
+      cache.put(cacheKey, response.clone()).catch((e) => {
+        console.warn('edge cache put failed:', key, e && e.message ? e.message : e);
+      })
+    );
+  }
+  return response;
+}
+
+/**
+ * The cache key of a game file: its address without the query string.
+ */
+function canonicalCacheUrl(rawUrl) {
+  const url = new URL(rawUrl);
+  return `${url.origin}${url.pathname}`;
+}
+
+/**
+ * Is a file small enough for the edge cache? The Cache API refuses objects
+ * bigger than 512 MB.
+ */
+function edgeCacheFits(contentLength) {
+  const size = Number(contentLength || 0);
+  if (!size) return true; // unknown size: try it, cache.put complains if it is too big
+  return size <= EDGE_CACHE_MAX_BYTES;
+}
+
+/**
+ * Mark a response with where the bytes came from:
+ *   HIT    - they came from the edge cache,
+ *   MISS   - they came from B2 and are copied into the cache now,
+ *   BYPASS - they came from B2 and are too big (or partial) for the cache.
+ */
+function withEdgeCacheState(response, state) {
+  const headers = new Headers(response.headers);
+  headers.set('X-Edge-Cache', state);
+  return new Response(response.body, { status: response.status, headers });
+}
+
+/**
+ * Remove a game file from the edge cache.
+ *
+ * A rejected build has to disappear from the edge as well, otherwise its
+ * files would still be downloadable from the cache for the rest of the
+ * cache lifetime. The origin of the request is used, because that is the
+ * address the file was cached under.
+ */
+async function purgeEdgeCache(origin, key) {
+  if (!origin || !key) return;
+  try {
+    await caches.default.delete(new Request(`${origin}/games/${key}`));
+  } catch (e) {
+    console.warn('edge cache purge failed:', key, e && e.message ? e.message : e);
+  }
 }
 
 /**
@@ -1250,7 +1352,7 @@ async function handleAdmin(request, env, path, corsHeaders) {
 
     // decision === 'reject' -> free the storage: remove every published object
     // of this build, its registry entry and its published state.
-    const removed = await deleteBuild(bucket, id);
+    const removed = await deleteBuild(bucket, id, new URL(request.url).origin);
     delete state[id];
     await writePublishedState(bucket, state);
     dylibCache.clear();
@@ -1973,16 +2075,19 @@ async function writePublishedState(bucket, state) {
 /**
  * Delete every object that belongs to a build so a rejected build stops
  * occupying storage: the published objects under signed/<id>/ and the
- * registry entry itself.
+ * registry entry itself. The copies in the edge cache go away with them.
  */
-async function deleteBuild(bucket, id) {
+async function deleteBuild(bucket, id, origin) {
   const removed = [];
 
   // The published objects.
   const signed = await listB2Objects(bucket, `${SIGNED_PREFIX}${id}/`, 1000);
   for (const obj of signed.objects) {
     const ok = await deleteB2Object(bucket, obj.key);
-    if (ok) removed.push(obj.key);
+    if (ok) {
+      removed.push(obj.key);
+      await purgeEdgeCache(origin, obj.key);
+    }
   }
 
   // The registry entry.

@@ -14,7 +14,7 @@ things, so the split follows the money:
 | Prefixes | `uploads/ipas/`, `uploads/dylibs/` in the staging bucket; the hub page at the bucket root | `signed/`, `builds-registry/`, `admin/` |
 | Visibility | the staging bucket has no public URL; the hub page is public through its `r2.dev` URL | private - the Worker streams the files out of it (`/games/<key>`) |
 | Written by | the browser (multipart uploads with presigned URLs), `scripts/publish-hub.sh` | the workflow (`scripts/upload-to-b2.sh`), the Worker's admin routes |
-| Read by | the signing workflow (`aws s3 cp` from the staging bucket), the Worker (`/api/staging/object`) | the Worker (`/games/<key>`), the admin area, the hub page (the games list) |
+| Read by | the signing workflow (`aws s3 cp` from the staging bucket), the Worker (`/api/staging/object`) | the Worker (`/games/<key>`, with the Cloudflare edge cache in front of it), the admin area, the hub page (the games list) |
 | Removed by | the workflow right after the build was published; the Worker cron after 2 h (the IPAs) and 24 h (the dylibs) | the admin area (rejecting a build deletes its objects) |
 
 ## Why the uploads are in R2 and the games in B2
@@ -41,6 +41,45 @@ The cap is raised in the Backblaze console under
 **Caps & Alerts -> Bandwidth Cap**. The Worker serves the files through
 `/games/<key>`, so the traffic is B2 -> Worker -> user, and the same cap
 applies.
+
+### The edge cache in front of B2
+
+Because every download counts, the Worker keeps a copy of every game in the
+Cloudflare edge cache (`caches.default`). The first download comes from B2
+and is copied into the cache, every later download of the same file is
+served from the edge and does not touch B2 at all:
+
+```
+GET /games/signed/<build-id>/<app>.ipa
+  first time:  Worker -> B2 -> user      (X-Edge-Cache: MISS)
+  later:       edge cache -> user        (X-Edge-Cache: HIT)
+```
+
+That is what keeps the repeat installs out of the B2 download cap. The
+header `X-Edge-Cache` says where the bytes came from (`HIT`, `MISS` or
+`BYPASS`), and `CF-Cache-Status` says the same thing from Cloudflare's side.
+
+**The edge cache does not use any R2 space.** It is the Cloudflare CDN cache,
+a storage system of its own: the R2 buckets still hold only the hub page and
+the staged uploads, and the R2 usage in the Storage panel does not include
+the cache. The cache is part of the CDN and is included in the free plan -
+it is not billed like R2 (no stored bytes, no Class A/B operations).
+
+What to know about it:
+
+| | |
+| --- | --- |
+| Storage | the Cloudflare CDN cache, **not** R2 |
+| Biggest file | 512 MB (the limit of the Workers Cache API). A bigger file is streamed from B2 every time (`X-Edge-Cache: BYPASS`) |
+| Where it lives | per data centre. An install from another continent is a miss and goes to B2 |
+| How long | as long as the `Cache-Control` header says: the games are `immutable`, so they are cached for a year |
+| How it is emptied | the admin area deletes the copy of a rejected build (`caches.default.delete()`) |
+| Range requests | a part of a file that is in the cache is cut out of the cached copy by Cloudflare, so it does not reach B2 either |
+
+The KORRIDOR build is 619 MB and therefore bigger than the 512 MB limit: it
+is downloaded from B2 every time, so the bandwidth cap still has to be
+raised for that one. The smaller games are cached and cost nothing after
+their first download.
 
 ### Public bucket or Worker?
 
@@ -215,6 +254,7 @@ the unfinished multipart uploads.
 | The uploaded dylibs | after 24 h | the Worker's hourly cron (`STAGING_DYLIB_MAX_AGE_MS`) |
 | An unfinished multipart upload | after 1 h | the Worker's hourly cron aborts it (`OPEN_UPLOAD_MAX_AGE_MS`) |
 | A published game | on demand | the admin area (Reject deletes every object of the build) |
+| The edge copy of a rejected game | on demand | the admin area (Reject deletes it from the Cloudflare edge cache as well) |
 | The certificate catalogue | every hour | the Worker's hourly cron fetches the list from the signing service again (`CERT_CATALOGUE_MAX_AGE_MS`) |
 
 ## The Storage panel in the UI
@@ -244,3 +284,4 @@ folded into the hub page by `python tools/build-hub.py`.
 | The Worker answers `B2 is not configured` | the Worker secrets are missing | `npx wrangler secret put B2_ACCESS_KEY_ID` / `B2_SECRET_ACCESS_KEY` in `worker/` |
 | `/api/storage` shows `b2.configured = false` | same as above | after setting the secrets, redeploy is not needed - secrets take effect on the next request |
 | `b2 bucket create` fails with `no_payment_history` | Backblaze only allows a public bucket after the first payment | keep the bucket private - the Worker streams the files out of it |
+| A game is served from an old copy | the edge cache still has the file | the admin area (Reject) removes the copy from the cache as well; otherwise wait for the cache lifetime to end |
