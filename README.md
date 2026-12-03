@@ -46,3 +46,19 @@ node tools/gen-sign-script.mjs --check
 The certificate lives in `certs/` so a run never has to download it. See
 `certs/README.md` - the repository is public, so the certificate and its
 password are public too.
+
+## The storage
+
+Only the published builds are kept for good. Everything else is temporary and
+is removed by itself:
+
+| Where | What happens to it |
+| --- | --- |
+| `signed/<id>/` | the published build: kept until an admin rejects it |
+| `builds/u...` | the staged upload: deleted by the workflow when the build is published, and by the cleanup job after 2 hours |
+| `dylibs/...` | the uploaded dylib: deleted by the workflow when the build is published, and by the bucket rule after 2 days |
+| `builds/` | the source IPAs: gone after 2 days |
+| `links/` | the install links: gone after 2 days |
+
+The Worker also runs an hourly job that removes the staged uploads and the
+unfinished multipart uploads that a browser left behind when it was closed.
