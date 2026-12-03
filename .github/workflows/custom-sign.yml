@@ -435,7 +435,8 @@ jobs:
             for key in ${IPA_B2_KEY:-} $(printf '%s' "${DYLIB_B2_KEYS:-}" | tr ',' ' '); do
               key="$(printf '%s' "$key" | tr -d '[:space:]')"
               [ -z "$key" ] && continue
-              if aws s3 rm "s3://${B2_BUCKET}/${key}" --endpoint-url "${B2_ENDPOINT}" --no-progress; then
+              # 'aws s3 rm' does not know --no-progress, so it is left out here.
+              if aws s3 rm "s3://${B2_BUCKET}/${key}" --endpoint-url "${B2_ENDPOINT}"; then
                 echo "Removed the staged upload ${key} from B2"
                 removed=1
               else
