@@ -15,7 +15,7 @@ The page is built from two sources:
 | File | What it is |
 | --- | --- |
 | `hub/hub-only.html` | the hub without the signer (games, admin, header, tabs) |
-| `signer/index.html` | the signer on its own (upload, config, jobs) |
+| `signer/index.html` | the signer on its own (upload, config, signing status) |
 | `tools/build-hub.py` | folds both into `hub/index.html` |
 
 After changing one of the two sources, rebuild the page:
@@ -38,7 +38,7 @@ node tools/gen-sign-script.mjs --check
 
 | Path | What it does |
 | --- | --- |
-| `worker/` | the API (Cloudflare Worker): the games from B2, the admin area, the R2 multipart uploads of the signer, the hourly cleanup |
+| `worker/` | the API (Cloudflare Worker): the games from B2, the admin area, the signing certificates, the R2 multipart uploads of the signer, the hourly cleanup |
 | `public/` | what the `korridor-ipa-signer` Worker serves; it only sends people to the hub |
 | `certs/` | the signing certificate and the provisioning profile |
 | `scripts/` | the helper scripts the workflow runs on the macOS runner |
@@ -48,6 +48,53 @@ node tools/gen-sign-script.mjs --check
 The certificate lives in `certs/` so a run never has to download it. See
 `certs/README.md` - the repository is public, so the certificate and its
 password are public too.
+
+## The certificates
+
+A provisioning profile allows exactly **one** bundle id. Two apps with the
+same bundle id replace each other on the phone, so every game needs its own
+certificate. The page does not choose one - the Worker does:
+
+* the certificate service (`sideloading.net`) publishes the certificates it
+  has, together with the state that Apple gives them (`❌ Revoked` /
+  `✅ Signed`);
+* the Worker keeps that list in B2 (`admin/certs.json`), refreshes it every
+  hour and picks the certificate whose bundle id no build uses yet
+  (`admin/cert.json` is the one the admin picked);
+* the page sends that certificate to the signing runner, which downloads the
+  p12 and the profile from the service (the copy in `certs/` is the fallback
+  for the certificate that is in the repository);
+* the header of the page shows the state of the certificate that the next
+  build uses, so it is visible at any time.
+
+The admin area has a **Use another certificate** button: it moves to the
+next certificate with a free bundle id.
+
+### The admin area is only on the local server
+
+The Admin tab is only shown when the page is served from `localhost:8080`
+(or `127.0.0.1:8080`, `xlin-1:8080`). The Worker checks the `Origin` of
+every `/api/admin/*` request as well, so the public page cannot use the admin
+API even with the right password.
+
+## The API
+
+| Route | What it does |
+| --- | --- |
+| `GET /api/games` | the builds that an admin published (the Games tab) |
+| `GET /api/certs` | the certificate catalogue and the certificate for the next build |
+| `GET /api/cert/status` | the same, but only what the badge in the header needs |
+| `GET /api/storage` | how full the two buckets are |
+| `POST /api/admin/login` | the admin password in, the token out |
+| `GET /api/admin/builds` | every build that was signed |
+| `POST /api/admin/review` | approve, reject or unpublish a build |
+| `POST /api/admin/rotate-cert` | use another signing certificate |
+| `POST /api/github/workflow/dispatch` | starts a signing run |
+| `GET /api/github/workflow/runs` | the runs (the page follows its own run) |
+| `POST /api/staging/multipart/init` | starts a multipart upload |
+| `POST /api/staging/multipart/presign` | the presigned URLs for the parts |
+| `POST /api/staging/multipart/complete` | finishes a multipart upload |
+| `GET /api/staging/object` | streams a staged upload to the runner |
 
 ## The storage
 

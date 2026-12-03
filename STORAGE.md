@@ -102,6 +102,8 @@ The bucket has no public URL: everything is read through the Worker
 | `signed/<build-id>/index.html` | the install page | only when an admin rejects the build |
 | `builds-registry/<build-id>.json` | the metadata of the build | only when an admin rejects the build |
 | `admin/published.json` | the publish state (which builds are on the Games tab) | never |
+| `admin/certs.json` | the certificate catalogue of the signing service (refreshed every hour) | never |
+| `admin/cert.json` | the certificate the admin picked | never |
 
 The bucket has **no lifecycle rule**: the approved apps are the product and
 must not disappear on their own.
@@ -213,6 +215,7 @@ the unfinished multipart uploads.
 | The uploaded dylibs | after 24 h | the Worker's hourly cron (`STAGING_DYLIB_MAX_AGE_MS`) |
 | An unfinished multipart upload | after 1 h | the Worker's hourly cron aborts it (`OPEN_UPLOAD_MAX_AGE_MS`) |
 | A published game | on demand | the admin area (Reject deletes every object of the build) |
+| The certificate catalogue | every hour | the Worker's hourly cron fetches the list from the signing service again (`CERT_CATALOGUE_MAX_AGE_MS`) |
 
 ## The Storage panel in the UI
 
