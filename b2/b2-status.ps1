@@ -63,6 +63,21 @@ if ($LASTEXITCODE -ne 0) { $out | ForEach-Object { Write-Host $_ }; exit 1 }
 $out | ForEach-Object { Write-Host "   $_" }
 
 Write-Step 'S3-compatible CORS (what the browser upload path needs)'
+# The S3 key is read from the account file that b2-setup.ps1 writes, so the
+# status check does not have to ask for it.
+$accountFilePath = Join-Path $HOME '.b2account.key'
+if (-not $KeyId -and (Test-Path $accountFilePath)) {
+    try {
+        $accountDoc = Get-Content $accountFilePath -Raw | ConvertFrom-Json
+        if ($accountDoc.s3AccessKeyId) {
+            $KeyId = $accountDoc.s3AccessKeyId
+            $Key = $accountDoc.s3SecretAccessKey
+            Write-Ok "the S3 key came from $accountFilePath"
+        }
+    } catch {
+        Write-Note "could not read $accountFilePath"
+    }
+}
 if (-not $KeyId) { $KeyId = $env:B2_ACCESS_KEY_ID }
 if (-not $Key)   { $Key   = $env:B2_SECRET_ACCESS_KEY }
 if (-not $KeyId) { $KeyId = Read-Host 'Backblaze application key ID' }
