@@ -281,7 +281,13 @@ def main():
     }
 """, """    if (name === 'games') refreshGames();
     if (name === 'admin') refreshBuilds();
-    if (name === 'signer' && typeof initSigner === 'function') initSigner();
+    if (name === 'signer') {
+      // The signer is set up at the end of the script, so it is started on
+      // the next tick: the tab can be opened before that.
+      setTimeout(function () {
+        if (typeof initSigner === 'function') initSigner();
+      }, 0);
+    }
 """, "the tab switching of the hub")
 
     hub = replace_once(hub, """  applyI18n();
