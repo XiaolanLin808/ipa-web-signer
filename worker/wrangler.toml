@@ -14,9 +14,9 @@ vars = {
   # --- B2: the user uploads (unsigned IPAs + dylibs) ------------------------
   B2_BUCKET_NAME = "korridor-uploads",
   # The B2 region and its S3 compatible endpoint. Both come from the
-  # Backblaze bucket details page.
-  B2_REGION = "us-west-004",
-  B2_S3_ENDPOINT = "https://s3.us-west-004.backblazeb2.com"
+  # Backblaze bucket details page (or from `b2 account get`).
+  B2_REGION = "us-east-005",
+  B2_S3_ENDPOINT = "https://s3.us-east-005.backblazeb2.com"
 }
 
 # R2 Bucket binding

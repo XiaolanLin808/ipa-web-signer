@@ -18,7 +18,7 @@
 .PARAMETER Key
     Backblaze key, defaults to $env:B2_SECRET_ACCESS_KEY.
 .PARAMETER Region
-    Defaults to us-west-004.
+    Defaults to the region of the account (read from `b2 account get`).
 .PARAMETER Bucket
     Defaults to korridor-uploads.
 .EXAMPLE
@@ -28,12 +28,11 @@
 param(
     [string]$KeyId,
     [string]$Key,
-    [string]$Region = 'us-west-004',
+    [string]$Region,
     [string]$Bucket = 'korridor-uploads'
 )
 
 $ErrorActionPreference = 'Stop'
-$expectedEndpoint = "https://s3.$Region.backblazeb2.com"
 
 function Write-Step([string]$msg) { Write-Host "`n== $msg" -ForegroundColor Cyan }
 function Write-Ok([string]$msg)   { Write-Host "   ok: $msg" -ForegroundColor Green }
@@ -56,6 +55,16 @@ if ($LASTEXITCODE -ne 0) { $out | ForEach-Object { Write-Host $_ }; exit 1 }
 ($out | Out-String) -split "`n" | Where-Object {
     $_ -notmatch 'authToken' -and $_ -notmatch 'applicationKey' -and $_.Trim() -ne ''
 } | ForEach-Object { Write-Host "   $_" }
+
+# The account info knows the region, so it does not have to be guessed.
+if (-not $Region) {
+    $accountText = ($out | Out-String)
+    if ($accountText -match '"s3endpoint"\s*:\s*"https://s3\.([^.]+)\.backblazeb2\.com"') { $Region = $Matches[1] }
+    elseif ($accountText -match '"s3ApiUrl"\s*:\s*"https://s3\.([^.]+)\.backblazeb2\.com"') { $Region = $Matches[1] }
+    else { $Region = 'us-east-005' }
+    Write-Ok "region: $Region"
+}
+$expectedEndpoint = "https://s3.$Region.backblazeb2.com"
 
 Write-Step "Bucket $Bucket (native API view: lifecycle + native CORS)"
 $out = & b2 bucket get $Bucket 2>&1

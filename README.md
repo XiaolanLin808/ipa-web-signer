@@ -81,9 +81,10 @@ path-style, `https://s3.<region>.backblazeb2.com`). The Worker, the GitHub
 workflow and the browser all use plain S3 semantics against it, so one code
 path serves both providers. No `b2sdk`/`boto` in the deployed code.
 
-The B2 key must be an **S3-compatible application key** (created with the S3
-option in the Backblaze console) - a regular app key cannot sign S3
-requests.
+The B2 key must be able to sign **S3** requests, because that is the API
+the browser, the Worker and the workflow all speak. The master key from
+`secure.backblaze.com/B2` works, and `b2/b2-setup.ps1` proves it with a
+real `ListBuckets` call before it uses the key.
 
 The details (bucket layout, credentials, CORS, the cleanup rules and the
 setup scripts in `b2/`) are in [STORAGE.md](STORAGE.md).

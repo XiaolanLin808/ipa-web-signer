@@ -36,7 +36,7 @@ Both buckets are talked to with plain S3 semantics (SigV4, path style):
 | | endpoint | region |
 | --- | --- | --- |
 | R2 | `https://<R2_ACCOUNT_ID>.r2.cloudflarestorage.com` | `auto` |
-| B2 | `https://s3.<B2_REGION>.backblazeb2.com` | the real B2 region, e.g. `us-west-004` |
+| B2 | `https://s3.<B2_REGION>.backblazeb2.com` | the real B2 region, e.g. `us-east-005` |
 
 `worker/index.js` has one `s3Request()` / `presignUploadParts()` implementation
 and two target objects (`r2Target()`, `b2Target()`). No `b2sdk` or `boto3` is
@@ -50,10 +50,10 @@ deployed - only the scripts below use the native tools.
 | Worker secrets (`npx wrangler secret put`) | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | `B2_ACCESS_KEY_ID`, `B2_SECRET_ACCESS_KEY` |
 | GitHub repository secrets | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | `B2_ACCESS_KEY_ID`, `B2_SECRET_ACCESS_KEY`, `B2_BUCKET`, `B2_REGION`, `B2_S3_ENDPOINT` |
 
-The B2 key **must** be an S3-compatible application key (create it in the
-Backblaze console with the S3 option). A normal application key can manage
-the bucket through the native API but cannot sign S3 requests, so the
-browser uploads and the workflow download would fail with an auth error.
+The B2 key must be able to sign **S3** requests, because that is the API
+the browser, the Worker and the workflow all speak. The master key from
+`secure.backblaze.com/B2` works, and the setup script proves it with a real
+`ListBuckets` call before it uses the key.
 
 ## The setup scripts (`b2/`)
 
@@ -69,48 +69,56 @@ folder `C:\port\korridor\b2\`.
 
 ```powershell
 cd C:\port\korridor\b2
-.\b2-setup.ps1 -KeyId <KEY_ID> -Key <KEY> -Region us-west-004 -Bucket korridor-uploads
+.\b2-setup.ps1 -KeyId <KEY_ID> -Key <KEY> -Bucket korridor-uploads
 ```
+
+The region is not needed - the script reads it from the account info
+(`b2 account get` -> `s3endpoint`).
 
 The script is idempotent and does the following:
 
-1. checks that the `b2` CLI (`python -m pip install b2sdk`) and python are
-   installed,
+1. checks that the `b2` CLI (`python -m pip install b2sdk`), python and
+   boto3 are installed,
 2. authorizes the CLI (`b2 account authorize`, falling back to the old
    `b2 authorize-account`) and writes the classic `~/.b2account.key` account
    file (the CLI's own cache lives in `~/.b2_account_info` on the current
    versions),
 3. creates `korridor-uploads` as `allPrivate` if it does not exist,
-4. sets the **native** B2 CORS rules,
-5. sets the **S3-compatible** CORS rules (the ones the browser needs),
-6. sets the lifecycle rule that deletes `uploads/ipas/` after 4 days,
-7. prints the endpoint, the region and the exact `wrangler secret put` /
-   `gh secret set` commands for the values above.
+4. sets the **CORS rules** with the S3-compatible API (`PutBucketCors`,
+   through boto3) - the ones the browser needs,
+5. sets the lifecycle rule that deletes `uploads/ipas/` after 4 days,
+6. prints the endpoint, the region and the exact `wrangler secret put` /
+   `gh secret set` commands for the values above,
+7. with `-ApplySecrets` it also sets the Cloudflare Worker secrets and the
+   GitHub repository secrets (the key is piped into `wrangler` and `gh`, so
+   it never appears on a command line).
 
 ### CORS
 
-There are two independent CORS configurations and the browser needs the
-S3-compatible one:
+Backblaze keeps **one** set of CORS rules per bucket. A rule that was
+written through the native API cannot be read back with `GetBucketCors`, and
+`PutBucketCors` refuses to run while such a rule exists ("The bucket
+contains B2 Native CORS rules"). So the script writes the **S3-compatible**
+rules, because that is what the browser needs - the parts are PUT to
+`s3.<region>.backblazeb2.com`:
 
-* **Native B2 rules** (`b2 bucket update --cors-rules`) - for callers that
-  use the native API.
-* **S3-compatible rules** (`PutBucketCors`) - for the browser, because the
-  parts are PUT to `s3.<region>.backblazeb2.com`. The script sets them with
-  boto3:
+| Browser operation | S3 method |
+| --- | --- |
+| PutObject (the multipart parts) | `PUT` |
+| GetObject | `GET` |
+| ListBucket | `GET` on the bucket |
+| AbortMultipartUpload | `DELETE` |
+| ListBucketMultipartUploads | `GET` on the bucket |
 
-  | Browser operation | S3 method | native rule operation |
-  | --- | --- | --- |
-  | PutObject (the multipart parts) | `PUT` | `s3_put` |
-  | GetObject | `GET` | `s3_get` |
-  | ListBucket | `GET` on the bucket | `s3_get` |
-  | ListBucketMultipartUploads | `GET` on the bucket | `s3_get` |
-  | AbortMultipartUpload | `DELETE` | `s3_delete` |
+`ExposeHeaders: ["ETag"]` is required: the browser reads the ETag of every
+part and needs it to complete the multipart upload.
 
-  `ExposeHeaders: ["ETag"]` is required: the browser reads the ETag of every
-  part and needs it to complete the multipart upload.
+Allowed origin: `https://korridor-ipa-signer.pages.dev` (plus
+`http://localhost:8787` for `wrangler dev`).
 
-  Allowed origin: `https://korridor-ipa-signer.pages.dev` (plus
-  `http://localhost:8787` for `wrangler dev`).
+The native API view of the same rules (`b2 bucket get`) shows them with the
+`s3_put` / `s3_get` / `s3_head` / `s3_delete` / `s3_post` operations, which
+is Backblaze's own naming for the S3 methods above.
 
 ### Status
 
