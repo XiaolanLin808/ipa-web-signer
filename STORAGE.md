@@ -113,8 +113,15 @@ rules, because that is what the browser needs - the parts are PUT to
 `ExposeHeaders: ["ETag"]` is required: the browser reads the ETag of every
 part and needs it to complete the multipart upload.
 
-Allowed origin: `https://korridor-ipa-signer.pages.dev` (plus
-`http://localhost:8787` for `wrangler dev`).
+Allowed origin: `*` (every origin). The page is opened with several
+addresses - the public `r2.dev` address, the tailnet address
+`http://xlin-1:8080` and the local test servers - and the browser sends the
+address it was opened with as the origin. Backblaze will not take the tailnet
+address ("an allowedOrigin doesn't look like an origin", because the host
+name has no dot in it) and it only accepts the wildcard on its own ("'*' in
+allowedOrigins, but it's not the only value"), so the wildcard is the only
+rule that covers all of them. It exposes nothing: the bucket is private and
+only a signed part URL can write to it.
 
 The native API view of the same rules (`b2 bucket get`) shows them with the
 `s3_put` / `s3_get` / `s3_head` / `s3_delete` / `s3_post` operations, which
