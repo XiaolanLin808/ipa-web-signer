@@ -96,7 +96,10 @@ if (-not $Key) {
         [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
     $secure.Dispose()
 }
-if (python -c "import boto3" 2>$null) {
+# 'python -c "import boto3"' prints nothing when it works, so the exit code
+# is what tells whether boto3 is there.
+python -c "import boto3" 2>$null
+if ($LASTEXITCODE -eq 0) {
     $pyScript = Join-Path $env:TEMP "korridor-b2-status-cors-$PID.py"
     $lines = @(
         'import json, os, boto3',
