@@ -571,6 +571,23 @@ async function handleGameFile(request, env, ctx, path, corsHeaders) {
     );
   }
 
+  // A HEAD request only wants the headers. Reading the object from B2 for it
+  // would spend the bandwidth of a whole IPA on an answer that has no body
+  // at all - and the B2 bandwidth is capped at 1 GB per day.
+  if (request.method === 'HEAD') {
+    const size = await b2ObjectSize(target, key);
+    if (!size) {
+      return jsonResponse({ error: 'Object not found', key }, { status: 404, headers: corsHeaders });
+    }
+    const headHeaders = new Headers(corsHeaders);
+    headHeaders.set('Content-Type', 'application/octet-stream');
+    headHeaders.set('Content-Length', String(size));
+    headHeaders.set('Accept-Ranges', 'bytes');
+    headHeaders.set('Cache-Control', 'public,max-age=31536000,immutable');
+    headHeaders.set('X-Edge-Cache', 'BYPASS');
+    return new Response(null, { status: 200, headers: headHeaders });
+  }
+
   const object = await b2GetObject(target, key, range);
   if (!object.ok) {
     return jsonResponse(
@@ -593,16 +610,46 @@ async function handleGameFile(request, env, ctx, path, corsHeaders) {
 
   // 206 when the client asked for a part of the file, 200 for the whole one.
   const response = new Response(object.body, { status: object.status || 200, headers });
-  if (cacheable) {
-    // The copy in the cache is written in the background: the download of
-    // the client does not wait for it.
-    ctx.waitUntil(
-      cache.put(cacheKey, response.clone()).catch((e) => {
-        console.warn('edge cache put failed:', key, e && e.message ? e.message : e);
-      })
+  if (!cacheable) {
+    return response;
+  }
+
+  // Fill the edge cache with one pass over the object, then give the client
+  // the copy that is now on the edge.
+  //
+  // The object is read from B2 exactly once. Writing the cache in parallel
+  // to the download (cache.put(response.clone())) ties the write to the
+  // speed of the download: the write is still running when the download
+  // ends, and the runtime cancels it - "waitUntil() tasks did not complete
+  // within the allowed time after invocation end". The cache stays empty and
+  // every install spends another 427 MB of the B2 bandwidth.
+  //
+  // Filling it first costs the same one B2 read, and every install after
+  // that one is served from the edge and does not touch B2 at all.
+  try {
+    await cache.put(cacheKey, response);
+    const filled = await cache.match(cacheKey);
+    if (filled) {
+      return withEdgeCacheState(filled, 'MISS');
+    }
+    console.warn('edge cache put did not produce a readable entry:', key);
+  } catch (e) {
+    console.warn('edge cache put failed:', key, e && e.message ? e.message : e);
+  }
+
+  // The body was consumed by the write, so it has to be read from B2 again
+  // for the client. This only happens when the edge cache refuses the
+  // object.
+  const retry = await b2GetObject(target, key);
+  if (!retry.ok) {
+    return jsonResponse(
+      { error: retry.error || 'Object not found', key },
+      { status: retry.status || 404, headers: corsHeaders }
     );
   }
-  return response;
+  const fallback = new Headers(headers);
+  fallback.set('X-Edge-Cache', 'BYPASS');
+  return new Response(retry.body, { status: retry.status || 200, headers: fallback });
 }
 
 /**
