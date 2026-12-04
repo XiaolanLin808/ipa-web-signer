@@ -524,9 +524,12 @@ async function handleR2Bucket(request, env, path, corsHeaders, options) {
 // The edge cache is its own storage system: it does not use any R2 space
 // and it is not billed like R2 either.
 //
-// The Cache API refuses objects bigger than 512 MB, so files above that
-// size are always streamed straight from B2.
-const EDGE_CACHE_MAX_BYTES = 500 * 1024 * 1024;
+// The Cache API refuses objects bigger than 512 MB, so the size of a file is
+// checked before it is put into the cache: a bigger file is always streamed
+// straight from B2. The limit is used in its strictest form (512,000,000
+// bytes), so a file that is just below the limit is never refused by the
+// Cache API with a 413.
+const EDGE_CACHE_MAX_BYTES = 512 * 1000 * 1000;
 
 /**
  * The approved apps, served out of the Backblaze bucket.
@@ -663,10 +666,14 @@ function canonicalCacheUrl(rawUrl) {
 /**
  * Is a file small enough for the edge cache? The Cache API refuses objects
  * bigger than 512 MB.
+ *
+ * The size comes from the Content-Length of the B2 answer. Without it the
+ * size is unknown and the body would be chunked, which the Cache API cannot
+ * store, so such a file is not cached at all.
  */
 function edgeCacheFits(contentLength) {
   const size = Number(contentLength || 0);
-  if (!size) return true; // unknown size: try it, cache.put complains if it is too big
+  if (!size) return false;
   return size <= EDGE_CACHE_MAX_BYTES;
 }
 
