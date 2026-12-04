@@ -9,8 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       ipa_url:
-        description: 'URL of the already-signed IPA'
-        required: true
+        description: 'URL of the already-signed IPA. Leave empty to only change the publish state.'
+        required: false
+        default: ''
         type: string
       unpublish_ids:
         description: 'Comma separated build ids to hide from the Games tab'
@@ -55,6 +56,7 @@ jobs:
           aws --version
 
       - name: Download the signed IPA
+        if: inputs.ipa_url != ''
         env:
           IPA_URL: ${{ inputs.ipa_url }}
         run: |
@@ -74,15 +76,34 @@ jobs:
           fi
 
       - name: Publish to the Games tab
+        if: inputs.ipa_url != ''
         env:
           UNPUBLISH_IDS: ${{ inputs.unpublish_ids }}
         run: |
           set -euo pipefail
           bash scripts/publish-game.sh signed.ipa "${UNPUBLISH_IDS}"
 
+      - name: Unpublish from the Games tab
+        # No IPA: only the publish state changes. The files of an unpublished
+        # build stay in the bucket, so it can be brought back any time.
+        if: inputs.ipa_url == ''
+        env:
+          UNPUBLISH_IDS: ${{ inputs.unpublish_ids }}
+        run: |
+          set -euo pipefail
+          if [ -z "${UNPUBLISH_IDS}" ]; then
+            echo "::error::unpublish_ids is required when no ipa_url is given"
+            exit 1
+          fi
+          bash scripts/publish-game.sh --unpublish-only "${UNPUBLISH_IDS}"
+
       - name: Summary
         run: |
           echo "## Publish Game Complete" >> $GITHUB_STEP_SUMMARY
-          echo "**Build id:** $(python3 -c 'import json;print(json.load(open("artifacts/build.json"))["id"])')" >> $GITHUB_STEP_SUMMARY
-          echo "**IPA:** $(cat artifacts/ipa-url.txt)" >> $GITHUB_STEP_SUMMARY
-          echo "**Install link:** $(cat artifacts/install-link.txt)" >> $GITHUB_STEP_SUMMARY
+          if [ -f artifacts/build.json ]; then
+            echo "**Build id:** $(python3 -c 'import json;print(json.load(open("artifacts/build.json"))["id"])')" >> $GITHUB_STEP_SUMMARY
+            echo "**IPA:** $(cat artifacts/ipa-url.txt)" >> $GITHUB_STEP_SUMMARY
+            echo "**Install link:** $(cat artifacts/install-link.txt)" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "**Publish state changed, nothing was uploaded.**" >> $GITHUB_STEP_SUMMARY
+          fi
