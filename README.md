@@ -4,6 +4,9 @@ The signer for the Korridor IPAs: a page where an IPA is uploaded, a job is
 sent to GitHub Actions and the signed build is published to Backblaze B2,
 where the games collection lives.
 
+This project lives on its own in `C:\ipa-web-signer\`. The game ports and the
+uploads to the hub stay in `C:\port\`.
+
 ## The page
 
 `hub/index.html` is the page that is published: the games, the IPA signer and

@@ -173,12 +173,12 @@ b2\b2-status.ps1    read-only health check
 ```
 
 They live in this repository (`b2/`) and are mirrored in the local working
-folder `C:\port\korridor\b2\`.
+folder `C:\ipa-web-signer-legacy\b2-mirror\`.
 
 ### Setup
 
 ```powershell
-cd C:\port\korridor\b2
+cd C:\ipa-web-signer\b2
 .\b2-setup.ps1 -KeyId <KEY_ID> -Key <KEY> -Bucket korridor-games
 ```
 
