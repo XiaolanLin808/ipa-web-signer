@@ -1,0 +1,88 @@
+name: Publish Game
+
+# Publishes an already-signed IPA to the Games tab (the Backblaze collection
+# that the ipa-web-signer Worker streams out). The signing workflow
+# (custom-sign.yml) can do this too, but it always signs first: this workflow
+# is for builds that are signed already, e.g. the ones that come out of the
+# ios-mini-game CI.
+on:
+  workflow_dispatch:
+    inputs:
+      ipa_url:
+        description: 'URL of the already-signed IPA'
+        required: true
+        type: string
+      unpublish_ids:
+        description: 'Comma separated build ids to hide from the Games tab'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish Game
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # The games collection lives in Backblaze B2.
+      B2_ACCESS_KEY_ID: ${{ secrets.B2_ACCESS_KEY_ID }}
+      B2_SECRET_ACCESS_KEY: ${{ secrets.B2_SECRET_ACCESS_KEY }}
+      B2_BUCKET: ${{ secrets.B2_GAMES_BUCKET }}
+      B2_REGION: ${{ secrets.B2_REGION }}
+      B2_S3_ENDPOINT: ${{ secrets.B2_S3_ENDPOINT }}
+      # The public address of the games. B2_GAMES_PUBLIC_BASE_URL points
+      # straight at Backblaze when the bucket is public, otherwise the Worker
+      # streams the files out of the private bucket.
+      B2_GAMES_PUBLIC_BASE_URL: ${{ vars.B2_GAMES_PUBLIC_BASE_URL }}
+      GAMES_PUBLIC_BASE_URL: ${{ vars.GAMES_PUBLIC_BASE_URL }}
+      REQUESTER: 'Xiaolan'
+      CERT_ID: '24'
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Install AWS CLI
+        run: |
+          set -euo pipefail
+          if ! command -v aws &> /dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y awscli
+          fi
+          aws --version
+
+      - name: Download the signed IPA
+        env:
+          IPA_URL: ${{ inputs.ipa_url }}
+        run: |
+          set -euo pipefail
+          curl -fL --retry 5 --retry-delay 5 --retry-all-errors -o signed.ipa "${IPA_URL}"
+          SIZE=$(stat -c%s signed.ipa)
+          echo "Downloaded ${SIZE} bytes"
+          if [ "${SIZE}" -lt 100000 ]; then
+            echo "::error::Downloaded IPA is only ${SIZE} bytes - likely an error page"
+            head -c 500 signed.ipa
+            exit 1
+          fi
+          if ! file signed.ipa | grep -qi 'zip'; then
+            echo "::error::Downloaded file is not a zip archive:"
+            file signed.ipa
+            exit 1
+          fi
+
+      - name: Publish to the Games tab
+        env:
+          UNPUBLISH_IDS: ${{ inputs.unpublish_ids }}
+        run: |
+          set -euo pipefail
+          bash scripts/publish-game.sh signed.ipa "${UNPUBLISH_IDS}"
+
+      - name: Summary
+        run: |
+          echo "## Publish Game Complete" >> $GITHUB_STEP_SUMMARY
+          echo "**Build id:** $(python3 -c 'import json;print(json.load(open("artifacts/build.json"))["id"])')" >> $GITHUB_STEP_SUMMARY
+          echo "**IPA:** $(cat artifacts/ipa-url.txt)" >> $GITHUB_STEP_SUMMARY
+          echo "**Install link:** $(cat artifacts/install-link.txt)" >> $GITHUB_STEP_SUMMARY
